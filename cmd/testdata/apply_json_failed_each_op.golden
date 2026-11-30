@@ -5,6 +5,8 @@ step 1 fails:
   "applied": 0,
   "failed": {
     "op": "create_table",
+    "object": "table",
+    "object_type": "managed",
     "step": 1,
     "catalog": "dev",
     "schema": "silver",
@@ -24,6 +26,8 @@ step 2 fails:
   "applied": 1,
   "failed": {
     "op": "rename_table",
+    "object": "table",
+    "object_type": "managed",
     "step": 2,
     "catalog": "dev",
     "schema": "silver",
@@ -44,6 +48,8 @@ step 3 fails:
   "applied": 2,
   "failed": {
     "op": "set_tbl_properties",
+    "object": "table",
+    "object_type": "managed",
     "step": 3,
     "catalog": "dev",
     "schema": "silver",
@@ -63,6 +69,8 @@ step 4 fails:
   "applied": 3,
   "failed": {
     "op": "unset_tbl_properties",
+    "object": "table",
+    "object_type": "managed",
     "step": 4,
     "catalog": "dev",
     "schema": "silver",
@@ -82,6 +90,8 @@ step 5 fails:
   "applied": 4,
   "failed": {
     "op": "rename_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 5,
     "catalog": "dev",
     "schema": "silver",
@@ -103,6 +113,8 @@ step 6 fails:
   "applied": 5,
   "failed": {
     "op": "alter_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 6,
     "catalog": "dev",
     "schema": "silver",
@@ -124,6 +136,8 @@ step 7 fails:
   "applied": 6,
   "failed": {
     "op": "alter_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 7,
     "catalog": "dev",
     "schema": "silver",
@@ -145,6 +159,8 @@ step 8 fails:
   "applied": 7,
   "failed": {
     "op": "alter_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 8,
     "catalog": "dev",
     "schema": "silver",
@@ -166,6 +182,8 @@ step 9 fails:
   "applied": 8,
   "failed": {
     "op": "add_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 9,
     "catalog": "dev",
     "schema": "silver",
@@ -186,6 +204,8 @@ step 10 fails:
   "applied": 9,
   "failed": {
     "op": "alter_clustering",
+    "object": "table",
+    "object_type": "managed",
     "step": 10,
     "catalog": "dev",
     "schema": "silver",
@@ -205,6 +225,8 @@ step 11 fails:
   "applied": 10,
   "failed": {
     "op": "alter_table_comment",
+    "object": "table",
+    "object_type": "managed",
     "step": 11,
     "catalog": "dev",
     "schema": "silver",
@@ -224,6 +246,8 @@ step 12 fails:
   "applied": 11,
   "failed": {
     "op": "drop_table",
+    "object": "table",
+    "object_type": "managed",
     "step": 12,
     "catalog": "dev",
     "schema": "silver",
@@ -243,6 +267,8 @@ step 13 fails:
   "applied": 12,
   "failed": {
     "op": "drop_column",
+    "object": "table",
+    "object_type": "managed",
     "step": 13,
     "catalog": "dev",
     "schema": "silver",

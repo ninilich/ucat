@@ -222,7 +222,7 @@ func TestPrintJSON_ContractV1_Keys(t *testing.T) {
 	require.NoError(t, json.Unmarshal(doc["changes"], &changes))
 	require.Len(t, changes, 3)
 
-	always := []string{"op", "step", "catalog", "schema", "table", "path", "description", "sql", "destructive"}
+	always := []string{"op", "object", "object_type", "step", "catalog", "schema", "table", "path", "description", "sql", "destructive"}
 	keys := func(m map[string]any) []string {
 		var ks []string
 		for k := range m {
@@ -237,6 +237,10 @@ func TestPrintJSON_ContractV1_Keys(t *testing.T) {
 	assert.Equal(t, "a", changes[1]["previous_name"])
 	assert.ElementsMatch(t, always, keys(changes[2]), "drop_table: no optional keys")
 	assert.Equal(t, "cat.sch.tbl", changes[2]["path"])
+	for i, c := range changes {
+		assert.Equal(t, "table", c["object"], "object of change %d", i)
+		assert.Equal(t, "managed", c["object_type"], "object_type of change %d", i)
+	}
 	assert.Equal(t, float64(3), changes[2]["step"])
 }
 
@@ -258,4 +262,22 @@ func TestPrintJSON_PathIsNotQuoted(t *testing.T) {
 	assert.Equal(t, "c`x", doc.Changes[0].Catalog)
 	assert.Equal(t, "c`x.s.t", doc.Changes[0].Path)
 	assert.Contains(t, doc.Changes[0].SQL, "`c``x`")
+}
+
+// object_type is omitted for an object without a variety; object is always there.
+func TestPrintJSON_ObjectTypeOmittedWhenEmpty(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, output.PrintJSON(&buf, []change.Change{noVarietyChange{}}))
+	assert.Contains(t, buf.String(), `"object":"volume"`)
+	assert.NotContains(t, buf.String(), "object_type")
+}
+
+// noVarietyChange is a stand-in for a later object (a volume) that has no variety.
+type noVarietyChange struct{ change.Base }
+
+func (noVarietyChange) Type() change.Kind { return change.AddColumn }
+func (noVarietyChange) Describe() string  { return "" }
+func (noVarietyChange) SQL() string       { return "" }
+func (noVarietyChange) Detail() change.Detail {
+	return change.Detail{Object: "volume"}
 }
