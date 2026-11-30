@@ -523,7 +523,9 @@ func (c *DropTableChange) Describe() string {
 }
 
 // SQL is the DDL statement that applies the change.
-func (c *DropTableChange) SQL() string { return fmt.Sprintf("DROP TABLE %s", c.Table.FullName()) }
+func (c *DropTableChange) SQL() string {
+	return fmt.Sprintf("DROP TABLE IF EXISTS %s", c.Table.FullName())
+}
 
 // CreateTableChange creates a new table in UC.
 type CreateTableChange struct {

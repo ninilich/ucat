@@ -80,7 +80,7 @@ func TestDrop_IgnoresBrokenTableFile(t *testing.T) {
 
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}, []*backend.LiveTable{
-		backendtest.LiveOf(config.Table{Name: litOrders, Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
+		backendtest.LiveOf(config.Table{Name: "t", Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
 	})
 	useBackend(t, mock)
 

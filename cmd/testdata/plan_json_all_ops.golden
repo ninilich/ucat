@@ -169,7 +169,7 @@
       "table": "t_drop",
       "path": "dev.silver.t_drop",
       "description": "drop table `dev`.`silver`.`t_drop`",
-      "sql": "DROP TABLE `dev`.`silver`.`t_drop`",
+      "sql": "DROP TABLE IF EXISTS `dev`.`silver`.`t_drop`",
       "destructive": true
     },
     {

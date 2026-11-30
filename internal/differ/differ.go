@@ -140,22 +140,9 @@ func foreignTableError(desired config.Table, live *backend.LiveTable, path chang
 	}
 	return diag.Diagnostic{
 		Severity: diag.Error,
-		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat v1 manages managed Delta tables only", subject, foreignKind(live)),
+		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat v1 manages managed Delta tables only", subject, live.Description()),
 		Location: desired.SourceFile,
 	}
-}
-
-// foreignKind describes a foreign table: "a managed ICEBERG table" for a managed table of another
-// format, otherwise its table type with an article ("a VIEW", "an EXTERNAL").
-func foreignKind(live *backend.LiveTable) string {
-	kind := live.Kind()
-	if live.TableType == "" || live.TableType == "MANAGED" {
-		return "a managed " + kind + " table"
-	}
-	if strings.ContainsRune("AEIOU", rune(kind[0])) {
-		return "an " + kind
-	}
-	return "a " + kind
 }
 
 // diffTableRename returns the table rename change, or nil. rename_from equal to the name

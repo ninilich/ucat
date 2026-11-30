@@ -82,13 +82,33 @@ func TestInterrupt_Drop_DuringConnect(t *testing.T) {
 	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the drop; nothing was dropped\n"), "stderr=%q", stderr)
 }
 
+// drop: a signal during the lookup of the table drops nothing either.
+func TestInterrupt_Drop_DuringLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	setupTestProject(t)
+	b := newSpy(ordersMock())
+	b.onList = func(ctx context.Context) error {
+		cancel() // Ctrl+C arrives while the tables are listed
+		return fmt.Errorf("listing: %w", ctx.Err())
+	}
+	useSpy(t, b)
+
+	stdout, stderr, code := runWithContext(ctx, dropArgsOf()...)
+
+	assert.Equal(t, 130, code)
+	assert.Zero(t, b.applyCalls)
+	assert.NotContains(t, stdout, "dropped")
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the drop; nothing was dropped\n"), "stderr=%q", stderr)
+}
+
 // drop: a signal while the statement runs does not cut it (the context of the statement is not canceled)
 // and the drop is reported as done.
 func TestInterrupt_Drop_StatementIsAwaited(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	setupTestProject(t)
-	b := newSpy(nil)
+	b := newSpy(ordersMock())
 	seen := context.DeadlineExceeded
 	b.onApply = func(stmtCtx context.Context) {
 		cancel() // Ctrl+C arrives while the DROP runs

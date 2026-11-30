@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/backend/backendtest"
 	"github.com/ninilich/ucat/internal/change"
 	"github.com/stretchr/testify/assert"
@@ -15,7 +16,7 @@ import (
 func TestDrop_Success(t *testing.T) {
 	setupTestProject(t)
 
-	mock := &backendtest.MockUCBackend{}
+	mock := ordersMock()
 	useBackend(t, mock)
 
 	out, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
@@ -69,7 +70,7 @@ func TestDrop_UnknownSchema(t *testing.T) {
 func TestDrop_ApplyError(t *testing.T) {
 	setupTestProject(t)
 
-	mock := &backendtest.MockUCBackend{}
+	mock := ordersMock()
 	mock.SetApplyError(errors.New("table not found"))
 	useBackend(t, mock)
 
@@ -87,30 +88,84 @@ func TestAutoApproveFlagVisibleOnApplyAndDrop(t *testing.T) {
 	}
 }
 
-// A table that does not exist: the DROP TABLE statement (no IF EXISTS) is rejected by the warehouse,
-// so drop exits with code 1 and an error that names the table and carries the reason; no "dropped" line.
-func TestDrop_MissingTable_ExitCode1WithClearError(t *testing.T) {
-	setupTestProject(t)
-	mock := &backendtest.MockUCBackend{}
-	mock.SetApplyError(errors.New("[TABLE_OR_VIEW_NOT_FOUND] The table or view `dev`.`silver`.`ghost` cannot be found"))
-	useBackend(t, mock)
-
-	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "ghost", "--auto-approve")
-	require.Error(t, err)
-	assert.Equal(t, 1, codeOf(err))
-	assert.Equal(t, "Error: drop `dev`.`silver`.`ghost`: [TABLE_OR_VIEW_NOT_FOUND] The table or view `dev`.`silver`.`ghost` cannot be found\n", stderr)
-	assert.Empty(t, stdout, "no success line for a table that was not dropped")
+// ordersMock is a backend whose dev.silver has the managed Delta table orders.
+func ordersMock() *backendtest.MockUCBackend {
+	m := &backendtest.MockUCBackend{}
+	m.SetFixture(jsonSilverRef, []*backend.LiveTable{liveOrders("id")})
+	return m
 }
 
-// The statement drop sends does not tolerate a missing table (no IF EXISTS); this is what makes the
-// case above an error on a real warehouse.
-func TestDrop_StatementHasNoIfExists(t *testing.T) {
+// A table that does not exist is a warning, not an error: exit code 0, no "dropped" line, no DROP sent.
+func TestDrop_MissingTable_WarnsAndDropsNothing(t *testing.T) {
 	setupTestProject(t)
 	spy := newSpy(nil)
+	useSpy(t, spy)
+
+	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "ghost", "--auto-approve")
+	require.NoError(t, err)
+	assert.Equal(t, 0, codeOf(err))
+	assert.Equal(t, "warning: table \"silver.ghost\" does not exist; nothing to drop\n", stderr)
+	assert.Empty(t, stdout, "no success line for a table that was not dropped")
+	assert.Zero(t, spy.applyCalls)
+}
+
+// The table is found by its exact name: a table with a similar name does not count.
+func TestDrop_OtherTableOfTheSchema_IsNotTheTable(t *testing.T) {
+	setupTestProject(t)
+	spy := newSpy(ordersMock())
+	useSpy(t, spy)
+
+	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "Orders", "--auto-approve")
+	require.NoError(t, err)
+	assert.Contains(t, stderr, "does not exist; nothing to drop")
+	assert.Zero(t, spy.applyCalls)
+}
+
+// A view, an external table or an Iceberg table is refused: exit code 1, no DROP sent (DROP TABLE would
+// delete a view).
+func TestDrop_ForeignTable_RefusedWithoutDrop(t *testing.T) {
+	want := map[string]string{
+		"view":     `table "silver.orders" is a VIEW; ucat drops managed Delta tables only`,
+		"external": `table "silver.orders" is an EXTERNAL; ucat drops managed Delta tables only`,
+		"iceberg":  `table "silver.orders" is a managed ICEBERG table; ucat drops managed Delta tables only`,
+	}
+	for _, tt := range foreignCases {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestProject(t)
+			spy := newSpy(foreignFixture(tt.tableType, tt.format))
+			useSpy(t, spy)
+
+			stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+			require.Error(t, err)
+			assert.Equal(t, 1, codeOf(err))
+			assert.Equal(t, "Error: "+want[tt.name]+"\n", stderr)
+			assert.Empty(t, stdout)
+			assert.Zero(t, spy.applyCalls, "no DROP may be sent")
+		})
+	}
+}
+
+// The statement drop sends tolerates a table dropped in the meantime (IF EXISTS), and names the table in full.
+func TestDrop_StatementHasIfExists(t *testing.T) {
+	setupTestProject(t)
+	spy := newSpy(ordersMock())
 	useSpy(t, spy)
 
 	_, _, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.NoError(t, err)
 	require.Equal(t, 1, spy.applyCalls)
-	assert.Equal(t, []string{"DROP TABLE `dev`.`silver`.`orders`"}, spy.sqls)
+	assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`silver`.`orders`"}, spy.sqls)
+}
+
+// A failing lookup is an error and nothing is dropped.
+func TestDrop_ListError_NothingDropped(t *testing.T) {
+	setupTestProject(t)
+	spy := listFailSpy()
+	useSpy(t, spy)
+
+	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+	require.Error(t, err)
+	assert.Equal(t, 1, codeOf(err))
+	assert.Contains(t, stderr, "list tables boom")
+	assert.Zero(t, spy.applyCalls)
 }

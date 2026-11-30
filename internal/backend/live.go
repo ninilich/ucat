@@ -2,6 +2,8 @@ package backend
 
 import "strings"
 
+const tableTypeManaged = "MANAGED"
+
 // LiveColumn is a column of a live UC table. Unlike config.Column every field is the plain value
 // UC reported: Nullable is a bool (UC always says), not a pointer where nil means "default".
 type LiveColumn struct {
@@ -44,16 +46,29 @@ type LiveTable struct {
 // TableType or Format (UC did not report it) counts as managed Delta; only an explicit other value
 // makes the table foreign.
 func (t *LiveTable) IsManagedDelta() bool {
-	return (t.TableType == "" || t.TableType == "MANAGED") && (t.Format == "" || t.Format == "DELTA")
+	return (t.TableType == "" || t.TableType == tableTypeManaged) && (t.Format == "" || t.Format == "DELTA")
 }
 
 // Kind names what a foreign table is, for messages: the format of a managed table ("ICEBERG"),
 // otherwise its table type ("VIEW", "EXTERNAL").
 func (t *LiveTable) Kind() string {
-	if t.TableType == "" || t.TableType == "MANAGED" {
+	if t.TableType == "" || t.TableType == tableTypeManaged {
 		return t.Format
 	}
 	return t.TableType
+}
+
+// Description names a foreign table with an article, for messages: "a managed ICEBERG table" for a
+// managed table of another format, otherwise its table type ("a VIEW", "an EXTERNAL").
+func (t *LiveTable) Description() string {
+	kind := t.Kind()
+	if t.TableType == "" || t.TableType == tableTypeManaged {
+		return "a managed " + kind + " table"
+	}
+	if strings.ContainsRune("AEIOU", rune(kind[0])) {
+		return "an " + kind
+	}
+	return "a " + kind
 }
 
 // HasClustering reports whether the table has liquid clustering (automatic or by columns).

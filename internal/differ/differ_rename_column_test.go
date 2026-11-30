@@ -231,7 +231,7 @@ func TestChangeSQL_golden(t *testing.T) {
 		{"comment", &change.AlterTableCommentChange{Base: change.Base{Table: p}, Comment: "hi"},
 			"COMMENT ON TABLE `cat`.`sch`.`tbl` IS 'hi'"},
 		{"drop table", &change.DropTableChange{Base: change.Base{Table: p}},
-			"DROP TABLE `cat`.`sch`.`tbl`"},
+			"DROP TABLE IF EXISTS `cat`.`sch`.`tbl`"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

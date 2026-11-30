@@ -243,7 +243,7 @@ func TestPlan_EmptyPlan_TextExactAndJSON(t *testing.T) {
 
 func TestDrop_SuccessLine(t *testing.T) {
 	setupTestProject(t)
-	useBackend(t, &backendtest.MockUCBackend{})
+	useBackend(t, ordersMock())
 
 	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestDrop_SuccessLine(t *testing.T) {
 
 func TestDrop_BackendError_TextCodeAndStreams(t *testing.T) {
 	setupTestProject(t)
-	m := &backendtest.MockUCBackend{}
+	m := ordersMock()
 	m.SetApplyError(errors.New("table not found"))
 	useBackend(t, m)
 

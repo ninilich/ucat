@@ -63,7 +63,7 @@ func TestDrop_WarehouseFromEnv_Works(t *testing.T) {
 	dir := setupTestProject(t)
 	writeFile(t, filepath.Join(dir, "targets", "dev.yml"), noWarehouseTarget)
 	t.Setenv("DATABRICKS_WAREHOUSE_ID", litEnvWH)
-	mock := &backendtest.MockUCBackend{}
+	mock := ordersMock()
 	useBackend(t, mock)
 
 	_, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
