@@ -54,3 +54,12 @@ func LiveOf(t config.Table) *backend.LiveTable {
 	}
 	return live
 }
+
+// Foreign returns a live object of catalog.schema that ucat does not manage, with the given UC table
+// type and data source format ("VIEW" and "", "EXTERNAL" and "DELTA", "MANAGED" and "ICEBERG").
+func Foreign(catalog, schema, name, tableType, format string, cols ...backend.LiveColumn) *backend.LiveTable {
+	t := Live(catalog, schema, name, cols...)
+	t.TableType = tableType
+	t.Format = format
+	return t
+}

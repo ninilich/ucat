@@ -12,9 +12,9 @@ import (
 	"github.com/ninilich/ucat/internal/backend"
 )
 
-// listTables through a fake workspace: only MANAGED tables, columns by Position (not response order),
+// listTables through a fake workspace: all table types with type and format, columns by Position (not response order),
 // system properties dropped, user properties kept, partitions by index.
-func TestListTables_ManagedOnlySortedSystemPropsFiltered(t *testing.T) {
+func TestListTables_AllTypesSortedSystemPropsFiltered(t *testing.T) {
 	var query string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -24,7 +24,7 @@ func TestListTables_ManagedOnlySortedSystemPropsFiltered(t *testing.T) {
 		}
 		query = r.URL.RawQuery
 		_, _ = w.Write([]byte(`{"tables":[
-		 {"name":"managed","catalog_name":"prod","schema_name":"silver","table_type":"MANAGED",
+		 {"name":"managed","catalog_name":"prod","schema_name":"silver","table_type":"MANAGED","data_source_format":"DELTA",
 		  "columns":[
 		   {"name":"c","type_text":"INT","position":2,"nullable":true},
 		   {"name":"a","type_text":"BIGINT","position":0,"nullable":false,"partition_index":2},
@@ -41,9 +41,14 @@ func TestListTables_ManagedOnlySortedSystemPropsFiltered(t *testing.T) {
 	assert.Contains(t, query, "catalog_name=prod")
 	assert.Contains(t, query, "schema_name=silver")
 
-	require.Len(t, got, 1, "EXTERNAL and VIEW must be skipped")
+	require.Len(t, got, 3, "EXTERNAL and VIEW are listed too: the consumers decide what they manage")
 	tbl := got[0]
 	assert.Equal(t, "managed", tbl.Name)
+	assert.True(t, tbl.IsManagedDelta())
+	assert.Equal(t, "EXTERNAL", got[1].TableType)
+	assert.False(t, got[1].IsManagedDelta())
+	assert.Equal(t, "VIEW", got[2].TableType)
+	assert.False(t, got[2].IsManagedDelta())
 	require.Len(t, tbl.Columns, 3)
 	assert.Equal(t, []string{"a", "b", "c"}, []string{tbl.Columns[0].Name, tbl.Columns[1].Name, tbl.Columns[2].Name})
 	assert.False(t, tbl.Columns[0].Nullable)

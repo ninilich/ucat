@@ -32,7 +32,7 @@ func NewDatabricksBackend(host, warehouseID string) (*DatabricksBackend, error) 
 // warehouse_id first (cmd requireWarehouse, warehouseWarning), so the user does not normally see it.
 var errNoWarehouse = errors.New("SQL warehouse is not configured")
 
-// ListTables returns all MANAGED tables in the given schema from live UC.
+// ListTables returns all tables (of every type) in the given schema from live UC.
 func (b *DatabricksBackend) ListTables(ctx context.Context, schema backend.SchemaRef) ([]*backend.LiveTable, error) {
 	return listTables(ctx, b.client, schema)
 }

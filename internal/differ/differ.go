@@ -131,6 +131,33 @@ func Diff(desired config.Table, live *backend.LiveTable) ([]change.Change, diag.
 	return changes, diags
 }
 
+// foreignTableError is the planning error for a desired table that matches a UC object ucat does not
+// manage. With rename_from the matched object can be the rename source, which the message names.
+func foreignTableError(desired config.Table, live *backend.LiveTable, path change.TablePath) diag.Diagnostic {
+	subject := path.Subject() + ":"
+	if live.Name != desired.Name {
+		subject = fmt.Sprintf("%s: rename_from %q", path.Subject(), live.Name)
+	}
+	return diag.Diagnostic{
+		Severity: diag.Error,
+		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat v1 manages managed Delta tables only", subject, foreignKind(live)),
+		Location: desired.SourceFile,
+	}
+}
+
+// foreignKind describes a foreign table: "a managed ICEBERG table" for a managed table of another
+// format, otherwise its table type with an article ("a VIEW", "an EXTERNAL").
+func foreignKind(live *backend.LiveTable) string {
+	kind := live.Kind()
+	if live.TableType == "" || live.TableType == "MANAGED" {
+		return "a managed " + kind + " table"
+	}
+	if strings.ContainsRune("AEIOU", rune(kind[0])) {
+		return "an " + kind
+	}
+	return "a " + kind
+}
+
 // diffTableRename returns the table rename change, or nil. rename_from equal to the name
 // (validator warns "no rename will occur") is not a rename: the table is diffed like one without it.
 func diffTableRename(desired config.Table, live *backend.LiveTable, path change.TablePath) change.Change {
@@ -479,7 +506,8 @@ func columnAlters(path change.TablePath, desired config.Column, live backend.Liv
 }
 
 // DiffSchema diffs all desired tables in a schema against live UC tables.
-// Tables in live but not in desired are silently ignored (unmanaged).
+// Tables in live but not in desired are silently ignored (unmanaged). A desired table that matches a
+// live object other than a managed Delta table is a planning error.
 func DiffSchema(desired []config.Table, live []*backend.LiveTable) ([]change.Change, diag.Diagnostics) {
 	var allChanges []change.Change
 	var allDiags diag.Diagnostics
@@ -493,7 +521,13 @@ func DiffSchema(desired []config.Table, live []*backend.LiveTable) ([]change.Cha
 		if w := warnStaleRenameFrom(d, liveByName); w != nil {
 			allDiags.Append(*w)
 		}
-		changes, diags := Diff(d, matchLive(d, liveByName))
+		live := matchLive(d, liveByName)
+		// A matched object that is not a managed Delta table is not ours: neither diffed, renamed nor dropped.
+		if live != nil && !live.IsManagedDelta() {
+			allDiags.Append(foreignTableError(d, live, pathOf(d)))
+			continue
+		}
+		changes, diags := Diff(d, live)
 		allChanges = append(allChanges, changes...)
 		allDiags = append(allDiags, diags...)
 	}

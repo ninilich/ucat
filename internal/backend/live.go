@@ -11,15 +11,20 @@ type LiveColumn struct {
 	Nullable bool
 }
 
-// LiveTable is a managed table as UC reports it. It is the live counterpart of config.Table (the
-// desired state from YAML) and carries only what UC knows: the real catalog and schema names,
-// plain values with no "unset" markers, and no desired-only fields (logical schema, drop,
-// rename_from, source file).
+// LiveTable is a table as UC reports it, of any table type (IsManagedDelta tells the ones ucat manages).
+// It is the live counterpart of config.Table (the desired state from YAML) and carries only what
+// UC knows: the real catalog and schema names, plain values with no "unset" markers, and no
+// desired-only fields (logical schema, drop, rename_from, source file).
 type LiveTable struct {
 	Catalog string // real UC catalog name
 	Schema  string // real UC schema name
 	Name    string
 	Comment string // "" means no comment
+
+	// TableType is the UC table type ("MANAGED", "EXTERNAL", "VIEW", "MATERIALIZED_VIEW", ...) and
+	// Format the data source format ("DELTA", "ICEBERG", ...). "" means UC did not say.
+	TableType string
+	Format    string
 
 	Columns []LiveColumn // in UC column order
 
@@ -33,6 +38,22 @@ type LiveTable struct {
 	// Properties are the user-defined tblproperties: the system keys of clustering
 	// (IsSystemTblPropKey) are already removed. A property is either present with a value or absent.
 	Properties map[string]string
+}
+
+// IsManagedDelta reports whether ucat manages the table: a MANAGED table in the DELTA format. An empty
+// TableType or Format (UC did not report it) counts as managed Delta; only an explicit other value
+// makes the table foreign.
+func (t *LiveTable) IsManagedDelta() bool {
+	return (t.TableType == "" || t.TableType == "MANAGED") && (t.Format == "" || t.Format == "DELTA")
+}
+
+// Kind names what a foreign table is, for messages: the format of a managed table ("ICEBERG"),
+// otherwise its table type ("VIEW", "EXTERNAL").
+func (t *LiveTable) Kind() string {
+	if t.TableType == "" || t.TableType == "MANAGED" {
+		return t.Format
+	}
+	return t.TableType
 }
 
 // HasClustering reports whether the table has liquid clustering (automatic or by columns).

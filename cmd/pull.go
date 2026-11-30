@@ -110,7 +110,7 @@ func (p *puller) pullSchema(ctx context.Context, b backend.UCBackend, rs config.
 	if err != nil {
 		return 0, err
 	}
-	tables := fetched[0]
+	tables := p.managedDelta(rs.LogicalSchema, fetched[0])
 	sort.Slice(tables, func(i, j int) bool { return tables[i].Name < tables[j].Name })
 
 	written := 0
@@ -124,6 +124,25 @@ func (p *puller) pullSchema(ctx context.Context, b backend.UCBackend, rs config.
 		}
 	}
 	return written, nil
+}
+
+// managedDelta keeps the tables ucat manages. Views, external tables, streaming tables and materialized
+// views are skipped silently; a managed table of another format (Iceberg) is skipped with a warning,
+// as it is a table the user may expect to see.
+func (p *puller) managedDelta(schema string, tables []*backend.LiveTable) []*backend.LiveTable {
+	var kept []*backend.LiveTable
+	for _, t := range tables {
+		switch {
+		case t.IsManagedDelta():
+			kept = append(kept, t)
+		case t.TableType == "" || t.TableType == "MANAGED":
+			printDiags(p.errOut, diag.Diagnostics{{
+				Severity: diag.Warning,
+				Summary:  fmt.Sprintf("skipped %s.%s: it is an %s table; ucat v1 manages Delta tables only", schema, t.Name, t.Format),
+			}})
+		}
+	}
+	return kept
 }
 
 // pullTable writes one live table and reports whether it did; a skipped table is reported on stdout.

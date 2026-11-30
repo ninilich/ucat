@@ -11,8 +11,8 @@ import (
 	"github.com/ninilich/ucat/internal/backend"
 )
 
-// listTables fetches all MANAGED tables in the given UC schema via the SDK.
-// Returns only MANAGED tables — external tables, views, streaming tables are skipped.
+// listTables fetches all tables of every type in the given UC schema via the SDK. Which of them
+// ucat manages is decided by the consumers (backend.LiveTable.IsManagedDelta).
 func listTables(
 	ctx context.Context,
 	client *databricks.WorkspaceClient,
@@ -28,23 +28,23 @@ func listTables(
 
 	var result []*backend.LiveTable
 	for _, ti := range tables {
-		if ti.TableType != catalog.TableTypeManaged {
-			continue
-		}
 		result = append(result, mapTableInfo(ti))
 	}
 	return result, nil
 }
 
-// mapTableInfo converts the SDK description of a table into a backend.LiveTable: columns in
-// position order, partition columns in partition order, clustering from the system properties
-// and only the user-defined tblproperties.
+// mapTableInfo converts the SDK description of a table into a backend.LiveTable: table type and
+// format, columns in position order, partition columns in partition order, clustering from the
+// system properties and only the user-defined tblproperties.
 func mapTableInfo(ti catalog.TableInfo) *backend.LiveTable {
 	t := &backend.LiveTable{
 		Catalog: ti.CatalogName,
 		Schema:  ti.SchemaName,
 		Name:    ti.Name,
 		Comment: ti.Comment,
+
+		TableType: string(ti.TableType),
+		Format:    string(ti.DataSourceFormat),
 	}
 
 	cols := append([]catalog.ColumnInfo(nil), ti.Columns...)

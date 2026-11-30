@@ -25,7 +25,8 @@ type SchemaRef struct {
 // UCBackend abstracts UC state reading and change execution.
 // DatabricksBackend and backendtest.MockUCBackend both implement this interface.
 type UCBackend interface {
-	// ListTables returns all MANAGED tables in the given schema from live UC state.
+	// ListTables returns all tables of every type (managed, external, views, ...) in the given schema from live UC state;
+	// LiveTable.IsManagedDelta tells the ones ucat manages.
 	ListTables(ctx context.Context, schema SchemaRef) ([]*LiveTable, error)
 
 	// ApplyChange executes a single Change against UC.
