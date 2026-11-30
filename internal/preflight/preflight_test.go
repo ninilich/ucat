@@ -260,7 +260,7 @@ func testColumn() config.Column {
 
 // dropErr is the expected preflight error for dropping column "old_col"; table is "<schema>.<table>".
 func dropErr(table string) string {
-	return `table "` + table + `": column drop "old_col" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`
+	return `table "` + table + `": column drop "old_col" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`
 }
 
 type errPropsBackend struct {
@@ -453,7 +453,7 @@ func TestPipeline_RenameColumn_WithTableRename_ReadsOldName(t *testing.T) {
 func TestRenameColumn_ErrorNamesTableAndColumn(t *testing.T) {
 	plan := []change.Change{&change.RenameColumnChange{Base: change.Base{Table: testTablePath}, OldName: "a", NewName: "b"}}
 	assert.Equal(t,
-		[]string{`table "silver.orders": column rename "a" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`},
+		[]string{`table "silver.orders": column rename "a" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`},
 		runDefault(plan, newMockWithProps(nil)))
 }
 
@@ -466,7 +466,7 @@ func TestColumnMapping_TwoTables_OneErrorEach(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		dropErr("silver.orders"),
-		`table "silver.customers": column rename "n" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`,
+		`table "silver.customers": column rename "n" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`,
 	}, runDefault(plan, newMockWithProps(nil)))
 }
 
@@ -500,7 +500,7 @@ func TestPipeline_TwoTables_ErrorsNameOwnTableAndColumn(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{
 		dropErr("silver.orders"),
-		`table "silver.customers": column rename "n" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`,
+		`table "silver.customers": column rename "n" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`,
 	}, got)
 }
 
@@ -548,8 +548,8 @@ func TestPipeline_SameShortNameDifferentSchemas_Distinguishable(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		// planner orders RenameColumn before DropColumn, so the gold rename comes first.
-		`table "gold.orders": column rename "n" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`,
-		`table "silver.orders": column drop "legacy_s" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`,
+		`table "gold.orders": column rename "n" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`,
+		`table "silver.orders": column drop "legacy_s" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`,
 	}, got)
 }
 

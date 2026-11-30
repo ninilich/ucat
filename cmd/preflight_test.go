@@ -19,7 +19,7 @@ func dropColumnNoMappingMock() *backendtest.MockUCBackend {
 	return m
 }
 
-const wantDropColumnMsg = `table "silver.orders": column drop "extra_col" requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`
+const wantDropColumnMsg = `table "silver.orders": column drop "extra_col" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`
 
 func TestPreflightDropColumnNoMapping_PlanAndApply(t *testing.T) {
 	for _, args := range [][]string{{cmdPlan, "-t", litDev}, {cmdApply, "-t", litDev, flagAutoApprove}} {
