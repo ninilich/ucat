@@ -366,8 +366,9 @@ func TestForeignDropTrue(t *testing.T) {
 
 // --- drop edge cases ---
 
-// drop is exact: --table in another case does not find (and so never drops) a foreign or managed object.
-func TestDrop_NameInOtherCase_FindsNothing(t *testing.T) {
+// --table in another case is the same object (Unity Catalog names are case-insensitive): a foreign
+// object is refused, a managed Delta table is dropped under the name Unity Catalog spells.
+func TestDrop_NameInOtherCase_IsTheSameObject(t *testing.T) {
 	for _, tableType := range []string{ucView, ucManaged} {
 		t.Run(tableType, func(t *testing.T) {
 			setupTestProject(t)
@@ -379,10 +380,17 @@ func TestDrop_NameInOtherCase_FindsNothing(t *testing.T) {
 			m.SetFixture(silverRef, []*backend.LiveTable{backendtest.Foreign(litDev, litSilver, litOrders, tableType, format)})
 			spy := useSpy(t, newSpy(m))
 			stdout, stderr, err := executeCmdSplit("drop", "-t", litDev, flagSchema, litSilver, flagTable, "ORDERS", flagAutoApprove)
+			if tableType == ucView {
+				require.Error(t, err)
+				assert.Contains(t, stderr, `is a VIEW; ucat drops managed Delta tables only`)
+				assert.Empty(t, stdout)
+				assert.Zero(t, spy.applyCalls)
+				return
+			}
 			require.NoError(t, err)
-			assert.Contains(t, stderr, "does not exist; nothing to drop")
-			assert.Empty(t, stdout)
-			assert.Zero(t, spy.applyCalls)
+			assert.Empty(t, stderr)
+			assert.Contains(t, stdout, "dropped")
+			assert.Equal(t, []string{dropOrders}, spy.sqls)
 		})
 	}
 }

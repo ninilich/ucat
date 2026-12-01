@@ -8,6 +8,7 @@ import (
 
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/change"
+	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
 )
 
@@ -124,17 +125,18 @@ func checkDroppable(cmd *cobra.Command, b backend.UCBackend, drop *change.DropTa
 	if !live.IsManagedDelta() {
 		return false, fmt.Errorf("%s is %s; ucat drops managed Delta tables only", drop.Table.Subject(), live.Description())
 	}
+	drop.Table.Name = live.Name // the name as Unity Catalog spells it, whatever case was typed
 	return true, nil
 }
 
-// findLive returns the table of the schema with the exact UC name, or nil if there is none.
+// findLive returns the table of the schema called name (Unity Catalog names are case-insensitive), or nil if there is none.
 func findLive(ctx context.Context, b backend.UCBackend, ref backend.SchemaRef, name string) (*backend.LiveTable, error) {
 	tables, err := b.ListTables(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range tables {
-		if t.Name == name {
+		if config.SameName(t.Name, name) {
 			return t, nil
 		}
 	}

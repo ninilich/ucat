@@ -106,7 +106,7 @@ ucat drop -t dev --schema silver --table orders --auto-approve
 Drops one table without looking for its YAML file. It is meant for pipelines that find deleted files themselves (see
 [CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. `--auto-approve` is required.
 
-Before it sends anything, `drop` reads the kind of the object. A managed Delta table is dropped (`DROP TABLE IF EXISTS`).
+Before it sends anything, `drop` reads the kind of the object (the table name is matched without regard to case, as in Unity Catalog). A managed Delta table is dropped (`DROP TABLE IF EXISTS`).
 A view, an external table, a materialized view, a streaming table or a managed Iceberg table is refused with an error
 (exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A table that does not exist is a
 warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.

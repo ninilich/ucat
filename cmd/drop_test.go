@@ -109,16 +109,30 @@ func TestDrop_MissingTable_WarnsAndDropsNothing(t *testing.T) {
 	assert.Zero(t, spy.applyCalls)
 }
 
-// The table is found by its exact name: a table with a similar name does not count.
+// A table with a similar name does not count as the table.
 func TestDrop_OtherTableOfTheSchema_IsNotTheTable(t *testing.T) {
 	setupTestProject(t)
 	spy := newSpy(ordersMock())
 	useSpy(t, spy)
 
-	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "Orders", "--auto-approve")
+	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "order", "--auto-approve")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "does not exist; nothing to drop")
 	assert.Zero(t, spy.applyCalls)
+}
+
+// Unity Catalog names are case-insensitive: --table in another case is the same table, and the
+// DROP carries the name as Unity Catalog spells it.
+func TestDrop_NameInOtherCase_IsTheSameTable(t *testing.T) {
+	setupTestProject(t)
+	spy := newSpy(ordersMock())
+	useSpy(t, spy)
+
+	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "Orders", "--auto-approve")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "✓ dropped `dev`.`silver`.`orders`\n", stdout)
+	assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`silver`.`orders`"}, spy.sqls)
 }
 
 // A view, an external table or an Iceberg table is refused: exit code 1, no DROP sent (DROP TABLE would
