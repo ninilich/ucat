@@ -9,9 +9,7 @@ Managed tables of Unity Catalog. See [Limitations](docs/limitations.md) for exac
 
 ## v1.x
 
-- `DROP TABLE IF EXISTS` by default, so a repeated run does not fail
 - A new column is added where it stands in the YAML, not at the end of the table
-- `ucat drop` checks that the table is a managed table
 
 ## v2
 

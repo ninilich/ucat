@@ -103,13 +103,16 @@ exit code 1).
 ucat drop -t dev --schema silver --table orders --auto-approve
 ```
 
-Drops one table without looking for its YAML file. Use it only for tables ucat manages: it sends `DROP TABLE` without
-checking the kind of the object. It is meant for pipelines that find deleted files themselves (see
-[CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. A missing table is an error
-(`DROP TABLE` runs without `IF EXISTS`), so a typo in `--table` is not silently ignored; `drop: true` in a file is
-different: a table that is already gone is only a warning. `--auto-approve` is required.
-After Ctrl+C: before the `DROP` is sent nothing is dropped; once it is sent it is awaited. After a second signal the
-outcome is unknown, so check with `ucat plan` or `ucat pull`.
+Drops one table without looking for its YAML file. It is meant for pipelines that find deleted files themselves (see
+[CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. `--auto-approve` is required.
+
+Before it sends anything, `drop` reads the kind of the object. A managed Delta table is dropped (`DROP TABLE IF EXISTS`).
+A view, an external table, a materialized view, a streaming table or a managed Iceberg table is refused with an error
+(exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A table that does not exist is a
+warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.
+`drop: true` in a file works the same way.
+After Ctrl+C: before the `DROP` is sent (the lookup of the table included) nothing is dropped; once it is sent it is
+awaited. After a second signal the outcome is unknown, so check with `ucat plan` or `ucat pull`.
 
 ## pull
 
@@ -119,9 +122,10 @@ ucat pull -t dev --catalog main --schema silver
 ucat pull -t dev --force --tblproperties 'delta.*'
 ```
 
-Writes the managed tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
-(`tables/<schema>/<table>.yml`). Tables that are already defined in some file are skipped unless `--force`, which
-rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
+Writes the managed Delta tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
+(`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently;
+a managed Iceberg table is skipped with a warning. Tables that are already defined in some file are skipped unless
+`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
 written unless selected by `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`), because Delta and
 Databricks set many system properties of their own, and applying them from your YAML could fail or upgrade the table
 protocol. With `--force` a property that is already in the file is dropped from it unless you select it again.

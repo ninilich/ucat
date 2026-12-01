@@ -127,7 +127,8 @@ Two ways, both explicit:
 - Set `drop: true` in the table file and merge; `apply --auto-approve` drops it. Delete the file in a later commit.
 - Run `ucat drop -t prod --schema <s> --table <t> --auto-approve` for a table that has no YAML file. ucat does not read
   git: a script of your own can find the deleted files with `git diff --name-status`. The table name is the `name:`
-  inside the file, so read it from the old version with `git show <base>:<path>`.
+  inside the file, so read it from the old version with `git show <base>:<path>`. A table that is already gone is only a
+  warning (exit code 0), so a repeated run is safe; a view or an external table is refused.
 
 ## Machine-readable output
 
