@@ -15,10 +15,15 @@ ucat manages **managed tables** of Unity Catalog:
 
 ## Not in v1
 
-1. **Only managed Delta tables are managed.** Views, external tables, streaming tables, materialized views and managed
-   Iceberg tables are not ucat's: `pull` skips them (Iceberg with a warning) and `drop` refuses them. If a YAML table
-   has the name of one of them, `plan`, `apply` and `validate -t` stop with an error before any SQL runs, for example
+1. **Only managed Delta tables are managed.** Views, external tables, streaming tables and materialized views are not
+   ucat's: `pull` skips them silently and `drop` refuses them. If a YAML table has the name of one of them, `plan`,
+   `apply` and `validate -t` stop with an error before any SQL runs, for example
    `table "silver.orders": exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`.
+   **Managed Iceberg tables are not supported and ucat does not tell them from Delta tables.** Unity Catalog reports a
+   managed Iceberg table (`CREATE TABLE ... USING ICEBERG`) as `table_type: MANAGED`, `data_source_format: DELTA`, the
+   same as a Delta table, so ucat treats it as a Delta table: `pull` writes a file for it, and `plan`, `apply`,
+   `ucat drop` and `drop: true` act on it. Do not point ucat at a schema that holds managed Iceberg tables you want to
+   keep. Delta tables with UniForm are Delta tables and work as before.
 2. **No catalogs or schemas are created.** A schema must exist in Unity Catalog before ucat uses it.
 3. **No views, tags, owners, grants, primary and foreign keys, row filters or column masks.**
 4. **No change of a column type**, except `varchar(n)`/`char(n)` to `STRING`. Anything else (`INT` to `BIGINT`, a wider

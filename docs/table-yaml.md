@@ -127,8 +127,7 @@ schema: silver
 drop: true
 ```
 
-`ucat apply --auto-approve` runs `DROP TABLE IF EXISTS` on it. If the name belongs to a view, an external table or an
-Iceberg table, `plan` stops with an error instead and nothing is dropped. Delete the file afterwards.
+`ucat apply --auto-approve` runs `DROP TABLE IF EXISTS` on it. If the name belongs to a view or an external table, `plan` stops with an error instead and nothing is dropped. Delete the file afterwards.
 
 ### Your own keys
 

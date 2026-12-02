@@ -107,8 +107,9 @@ Drops one table without looking for its YAML file. It is meant for pipelines tha
 [CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. `--auto-approve` is required.
 
 Before it sends anything, `drop` reads the kind of the object (the table name is matched without regard to case, as in Unity Catalog). A managed Delta table is dropped (`DROP TABLE IF EXISTS`).
-A view, an external table, a materialized view, a streaming table or a managed Iceberg table is refused with an error
-(exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A table that does not exist is a
+A view, an external table, a materialized view or a streaming table is refused with an error
+(exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A managed Iceberg table is not
+told from a Delta table (see [Limitations](limitations.md#not-in-v1)) and is dropped. A table that does not exist is a
 warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.
 `drop: true` in a file works the same way.
 After Ctrl+C: before the `DROP` is sent (the lookup of the table included) nothing is dropped; once it is sent it is
@@ -123,8 +124,9 @@ ucat pull -t dev --force --tblproperties 'delta.*'
 ```
 
 Writes the managed Delta tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
-(`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently;
-a managed Iceberg table is skipped with a warning. Tables that are already defined in some file are skipped unless
+(`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently.
+A managed Iceberg table is not told from a Delta table, so a file is written for it (see
+[Limitations](limitations.md#not-in-v1)). Tables that are already defined in some file are skipped unless
 `--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
 written unless selected by `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`), because Delta and
 Databricks set many system properties of their own, and applying them from your YAML could fail or upgrade the table

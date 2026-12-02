@@ -21,7 +21,8 @@ func (a *app) newDropCmd() *cobra.Command {
 		Long: `Drop one managed table in the target without looking for its YAML file, for pipelines that
 detect deleted manifests with git diff. --schema is the logical schema name; the table must be a
 managed Delta table: a table that does not exist is a warning (exit code 0, nothing is dropped); a
-view, an external table or an Iceberg table is refused (exit code 1). Requires -t <target> and
+view or an external table is refused (exit code 1). A managed Iceberg table is not told from Delta by
+Unity Catalog, so it is dropped. Requires -t <target> and
 --auto-approve.
 
 Ctrl+C or SIGTERM: before the DROP statement is sent (the lookup of the table included) the command

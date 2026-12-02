@@ -127,8 +127,9 @@ func (p *puller) pullSchema(ctx context.Context, b backend.UCBackend, rs config.
 }
 
 // managedDelta keeps the tables ucat manages. Views, external tables, streaming tables and materialized
-// views are skipped silently; a managed table of another format (Iceberg) is skipped with a warning,
-// as it is a table the user may expect to see.
+// views are skipped silently; a managed table whose format is reported as something other than
+// Delta is skipped with a warning, as it is a table the user may expect to see. Unity Catalog reports a
+// managed Iceberg table as DELTA, so that case is not caught here (see docs/limitations.md).
 func (p *puller) managedDelta(schema string, tables []*backend.LiveTable) []*backend.LiveTable {
 	var kept []*backend.LiveTable
 	for _, t := range tables {

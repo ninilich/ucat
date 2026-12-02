@@ -12,7 +12,7 @@ expect_exit "drop help" 0
 expect_out "drop help" 'managed Delta table'
 expect_out "drop help" 'does not exist'
 expect_out "drop help" 'nothing is dropped'
-expect_out "drop help" 'view, an external table or an Iceberg table is refused'
+expect_out "drop help" 'view or an external table is refused'
 expect_out "drop help" '--auto-approve'
 expect_out "drop help" '--schema'
 expect_out "drop help" '--table'

@@ -81,7 +81,7 @@ protocol: older readers will no longer be able to read the table. ucat never tur
 
 ucat manages **managed Delta** tables only. The error means that a table file names an object that already exists in
 Unity Catalog as something else: a view (`as a VIEW`), an external table (`as an EXTERNAL`), a materialized view, a
-streaming table or a managed Iceberg table (`as a managed ICEBERG table`). `plan`, `apply` and `validate -t` stop before
+streaming table. `plan`, `apply` and `validate -t` stop before
 any SQL runs. Rename or remove the other object, or give the table file another name. With `rename_from`, the message
 names the old object when that one is the problem. `ucat drop` and `drop: true` refuse such objects in the same way, so
 a view is never dropped by mistake.
