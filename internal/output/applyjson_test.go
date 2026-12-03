@@ -40,7 +40,7 @@ func TestPrintApplyJSON_FailureOnSecond(t *testing.T) {
 	res := executor.Result{Total: 3, Applied: 1, Skipped: 1, Failed: &executor.Failure{Step: 2, Change: plan[1], Err: errors.New("boom")}}
 	out := printApply(t, res)
 	assert.Equal(t, `{"schema_version":1,"total":3,"applied":1,`+
-		`"failed":{"op":"drop_column","step":2,"catalog":"cat","schema":"sch","table":"tbl","column":"y","path":"cat.sch.tbl",`+
+		`"failed":{"op":"drop_column","object":"table","object_type":"managed","step":2,"catalog":"cat","schema":"sch","table":"tbl","column":"y","path":"cat.sch.tbl",`+
 		`"description":"drop column \"y\"","sql":"ALTER TABLE `+"`cat`.`sch`.`tbl`"+` DROP COLUMN `+"`y`"+`","destructive":true,"error":"boom"},`+
 		`"skipped":1}`+"\n", out)
 }

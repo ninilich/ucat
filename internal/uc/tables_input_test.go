@@ -19,3 +19,28 @@ func TestMapTableInfo_DoesNotReorderTheResponse(t *testing.T) {
 	assert.Equal(t, "a", got.Columns[0].Name)
 	assert.Equal(t, []string{"b", "a"}, got.Partitioning, "equal partition indexes keep the response order")
 }
+
+func TestMapTableInfo_TableTypeAndFormat(t *testing.T) {
+	tests := []struct {
+		name         string
+		ti           catalog.TableInfo
+		wantType     string
+		wantFormat   string
+		managedDelta bool
+	}{
+		{"managed delta", catalog.TableInfo{TableType: catalog.TableTypeManaged, DataSourceFormat: catalog.DataSourceFormatDelta}, "MANAGED", "DELTA", true},
+		{"managed iceberg", catalog.TableInfo{TableType: catalog.TableTypeManaged, DataSourceFormat: catalog.DataSourceFormatIceberg}, "MANAGED", "ICEBERG", false},
+		{"view", catalog.TableInfo{TableType: catalog.TableTypeView}, "VIEW", "", false},
+		{"external", catalog.TableInfo{TableType: catalog.TableTypeExternal, DataSourceFormat: catalog.DataSourceFormatDelta}, "EXTERNAL", "DELTA", false},
+		{"no type, no format", catalog.TableInfo{}, "", "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.ti.Name = "t"
+			got := mapTableInfo(tt.ti)
+			assert.Equal(t, tt.wantType, got.TableType)
+			assert.Equal(t, tt.wantFormat, got.Format)
+			assert.Equal(t, tt.managedDelta, got.IsManagedDelta())
+		})
+	}
+}

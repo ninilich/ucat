@@ -8,6 +8,8 @@
   "changes": [
     {
       "op": "create_table",
+      "object": "table",
+      "object_type": "managed",
       "step": 1,
       "catalog": "dev",
       "schema": "silver",
@@ -19,6 +21,8 @@
     },
     {
       "op": "rename_table",
+      "object": "table",
+      "object_type": "managed",
       "step": 2,
       "catalog": "dev",
       "schema": "silver",
@@ -31,6 +35,8 @@
     },
     {
       "op": "set_tbl_properties",
+      "object": "table",
+      "object_type": "managed",
       "step": 3,
       "catalog": "dev",
       "schema": "silver",
@@ -42,6 +48,8 @@
     },
     {
       "op": "unset_tbl_properties",
+      "object": "table",
+      "object_type": "managed",
       "step": 4,
       "catalog": "dev",
       "schema": "silver",
@@ -53,6 +61,8 @@
     },
     {
       "op": "rename_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 5,
       "catalog": "dev",
       "schema": "silver",
@@ -66,6 +76,8 @@
     },
     {
       "op": "alter_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 6,
       "catalog": "dev",
       "schema": "silver",
@@ -79,6 +91,8 @@
     },
     {
       "op": "alter_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 7,
       "catalog": "dev",
       "schema": "silver",
@@ -92,6 +106,8 @@
     },
     {
       "op": "alter_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 8,
       "catalog": "dev",
       "schema": "silver",
@@ -105,6 +121,8 @@
     },
     {
       "op": "add_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 9,
       "catalog": "dev",
       "schema": "silver",
@@ -117,6 +135,8 @@
     },
     {
       "op": "alter_clustering",
+      "object": "table",
+      "object_type": "managed",
       "step": 10,
       "catalog": "dev",
       "schema": "silver",
@@ -128,6 +148,8 @@
     },
     {
       "op": "alter_table_comment",
+      "object": "table",
+      "object_type": "managed",
       "step": 11,
       "catalog": "dev",
       "schema": "silver",
@@ -139,17 +161,21 @@
     },
     {
       "op": "drop_table",
+      "object": "table",
+      "object_type": "managed",
       "step": 12,
       "catalog": "dev",
       "schema": "silver",
       "table": "t_drop",
       "path": "dev.silver.t_drop",
       "description": "drop table `dev`.`silver`.`t_drop`",
-      "sql": "DROP TABLE `dev`.`silver`.`t_drop`",
+      "sql": "DROP TABLE IF EXISTS `dev`.`silver`.`t_drop`",
       "destructive": true
     },
     {
       "op": "drop_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 13,
       "catalog": "dev",
       "schema": "silver",

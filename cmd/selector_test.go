@@ -217,13 +217,13 @@ func TestSelector_DropTrueTables(t *testing.T) {
 		b := setup(t)
 		_, stderr, err := executeCmdSplit(cmdApply, "-t", litDev, flagAutoApprove, flagSchema, litSilver)
 		require.NoError(t, err, stderr)
-		assert.Equal(t, []string{"DROP TABLE `dev`.`silver`.`legacy`"}, b.sqls)
+		assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`silver`.`legacy`"}, b.sqls)
 	})
 	t.Run("the table itself is selected", func(t *testing.T) {
 		b := setup(t)
 		_, _, err := executeCmdSplit(cmdApply, "-t", litDev, flagAutoApprove, flagTable, "gold.old")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"DROP TABLE `dev`.`gold`.`old`"}, b.sqls)
+		assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`gold`.`old`"}, b.sqls)
 	})
 	t.Run("another table of the schema is selected: no drop, no prompt", func(t *testing.T) {
 		b := setup(t)

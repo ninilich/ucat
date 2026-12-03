@@ -14,7 +14,7 @@ trap 'exit 130' INT TERM
 build_ucat
 
 failed=0
-for s in validate init flags; do
+for s in validate init flags drop_rules; do
   echo "== $s.sh"
   bash "$HERE/$s.sh" || failed=1
 done

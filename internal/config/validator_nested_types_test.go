@@ -118,16 +118,47 @@ func TestColumnTypes_DepthLimit_MessageCutAt80Characters(t *testing.T) {
 }
 
 // A type of two million levels is rejected at once: the reader stops at level 101, no deep recursion.
+// There is no absolute time limit. Reading a long text has a linear cost of its own (checks and
+// conversion), so the 2 000 000-level type is compared with the same text broken by a stray "#" at
+// level 102. Both take the same path when the reader stops at level 101; a reader that walks all
+// levels makes the intact type many times slower.
+// Each time is measured in batches well above the clock step, and the fastest of a few is kept.
 func TestColumnTypes_DepthLimit_HugeTypeRejectedFast(t *testing.T) {
-	typ := nestedArrays(2_000_000)
-	start := time.Now()
-	msg := config.ColumnTypeError(typ)
-	assert.Contains(t, msg, "nesting is deeper than 100 levels")
-	assert.Less(t, len(msg), 200)
-	assert.Less(t, time.Since(start), 2*time.Second)
-
-	// with whitespace inside (the classification path reads the type a second time)
-	start = time.Now()
-	assert.Contains(t, config.ColumnTypeError(typ+" X"), "nesting is deeper than 100 levels")
-	assert.Less(t, time.Since(start), 2*time.Second)
+	const (
+		huge     = 2_000_000
+		batches  = 3
+		minBatch = 50 * time.Millisecond
+		limit    = 2.0 // same path is ~1x
+	)
+	perRun := func(typ string) time.Duration {
+		fastest := time.Duration(1<<63 - 1)
+		for range batches {
+			runs := 0
+			start := time.Now()
+			var elapsed time.Duration
+			for elapsed < minBatch {
+				msg := config.ColumnTypeError(typ)
+				assert.Contains(t, msg, "nesting is deeper than 100 levels")
+				assert.Less(t, len(msg), 200)
+				runs++
+				elapsed = time.Since(start)
+			}
+			if d := elapsed / time.Duration(runs); d < fastest {
+				fastest = d
+			}
+		}
+		return fastest
+	}
+	deep := nestedArrays(huge)
+	// same text, but broken at level 102: a reader that stops at level 101 never sees the difference
+	cut := 102 * len("ARRAY<")
+	filler := deep[:cut] + "#" + deep[cut+1:]
+	// the second form has whitespace inside (the classification path reads the type a second time)
+	for _, suffix := range []string{"", " X"} {
+		base := perRun(filler + suffix)
+		got := perRun(deep + suffix)
+		ratio := float64(got) / float64(max(base, time.Nanosecond))
+		assert.Less(t, ratio, limit, "suffix %q: %d levels took %v per run vs %v for the same length stopping at level 101 (%.1fx); the same path is ~1x",
+			suffix, huge, got, base, ratio)
+	}
 }

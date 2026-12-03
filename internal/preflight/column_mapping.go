@@ -80,7 +80,7 @@ func requireColumnMapping(ctx context.Context, plan []change.Change, table chang
 	if props["delta.columnMapping.mode"] != "name" {
 		diags.Append(diag.Diagnostic{
 			Severity: diag.Error,
-			Summary: fmt.Sprintf("%s: column %s %q requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)",
+			Summary: fmt.Sprintf("%s: column %s %q requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)",
 				table.Subject(), op, column),
 		})
 	}

@@ -137,7 +137,7 @@ func TestPipeline_RenameAndDropColumnSameTable(t *testing.T) {
 		}
 		return got, b
 	}
-	const tail = ` requires delta.columnMapping.mode: name in tblproperties (irreversible protocol upgrade)`
+	const tail = ` requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`
 
 	t.Run("no mode: one error per column, one GET", func(t *testing.T) {
 		got, b := run(t, []string{litOrders}, nil)

@@ -16,7 +16,7 @@ diags: none
 == drop existing
 change 0: drop_table destructive=true table=`prod`.`silver`.`orders`
   describe: drop table `prod`.`silver`.`orders`
-  sql: "DROP TABLE `prod`.`silver`.`orders`"
+  sql: "DROP TABLE IF EXISTS `prod`.`silver`.`orders`"
 diags: none
 == drop missing
 changes: none

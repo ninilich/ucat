@@ -89,6 +89,8 @@ func TestPlanJSON_EveryKindOp(t *testing.T) {
 		Summary       struct{ Add, Change, Destroy int }
 		Changes       []struct {
 			Op          string `json:"op"`
+			Object      string `json:"object"`
+			ObjectType  string `json:"object_type"`
 			Step        int    `json:"step"`
 			Path        string `json:"path"`
 			Destructive bool   `json:"destructive"`
@@ -99,6 +101,9 @@ func TestPlanJSON_EveryKindOp(t *testing.T) {
 	seen := map[string]int{}
 	for i, c := range p.Changes {
 		seen[c.Op]++
+		// Every op names its object and variety: a change type that forgets them fails here.
+		assert.Equal(t, "table", c.Object, "object of %s", c.Op)
+		assert.Equal(t, "managed", c.ObjectType, "object_type of %s", c.Op)
 		assert.Equal(t, i+1, c.Step, "step is the 1-based position in the plan")
 		assert.NotContains(t, c.Path, "`", "path has no SQL quoting")
 		assert.Equal(t, c.Op == "drop_table" || c.Op == "drop_column", c.Destructive, "destructive of %s", c.Op)
@@ -127,7 +132,7 @@ func indentJSON(t *testing.T, s string) string {
 }
 
 // The --json contract v1 of plan, pinned for every op: field names, order, step numbers, catalog,
-// schema, table, column, previous_name, alter and path of each change. Regenerate with -update only
+// schema, table, column, previous_name, alter, path, object and object_type of each change. Regenerate with -update only
 // for a deliberate change of the contract (fields are only added within one version).
 func TestPlanJSON_Golden_EveryKindOp(t *testing.T) {
 	allOpsProject(t)

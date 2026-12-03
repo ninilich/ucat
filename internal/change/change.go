@@ -130,10 +130,23 @@ type Change interface {
 	Detail() Detail
 }
 
-// Detail is the structured subject of a change (the --json fields catalog, schema, table, column,
-// previous_name and alter). Table is the table the change belongs to: its new name for a table
-// rename, so all changes of one table agree on it.
+// The kinds of Unity Catalog object a change can be about (Detail.Object), lowercase like Kind.Op.
+const (
+	ObjectTable = "table"
+)
+
+// The varieties of an object (Detail.ObjectType). A table is managed today; an object with no
+// variety leaves ObjectType empty.
+const (
+	ObjectTypeManaged = "managed"
+)
+
+// Detail is the structured subject of a change (the --json fields object, object_type, catalog,
+// schema, table, column, previous_name and alter). Table is the table the change belongs to: its new
+// name for a table rename, so all changes of one table agree on it.
 type Detail struct {
+	Object       string // kind of the object: ObjectTable
+	ObjectType   string // variety of the object: ObjectTypeManaged for a table; empty if it has none
 	Table        TablePath
 	Column       string // column the change is about (the new name for a column rename)
 	PreviousName string // the old name of a renamed table or column
@@ -181,7 +194,13 @@ func (b Base) TableName() string { return b.Table.FullName() }
 func (b Base) GroupKey() string { return b.TableName() }
 
 // Detail is the table of the change; a type with a column or a previous name overrides it.
-func (b Base) Detail() Detail { return Detail{Table: b.Table} }
+func (b Base) Detail() Detail { return tableDetail(b.Table) }
+
+// tableDetail is the Detail of a change about the managed table t; a type adds its column,
+// previous name or alter subtype to it.
+func tableDetail(t TablePath) Detail {
+	return Detail{Object: ObjectTable, ObjectType: ObjectTypeManaged, Table: t}
+}
 
 // IsDestructive is false by default. A new destructive type must override it (pinned per type by
 // the tests over KindCount in this package and in output).
@@ -223,7 +242,9 @@ func (c *AddColumnChange) Type() Kind { return AddColumn }
 
 // Detail is the table and the column of the change.
 func (c *AddColumnChange) Detail() Detail {
-	return Detail{Table: c.Table, Column: c.Column.Name}
+	d := tableDetail(c.Table)
+	d.Column = c.Column.Name
+	return d
 }
 
 // Describe renders the change for the plan output.
@@ -251,7 +272,9 @@ func (c *DropColumnChange) Type() Kind { return DropColumn }
 
 // Detail is the table and the column of the change.
 func (c *DropColumnChange) Detail() Detail {
-	return Detail{Table: c.Table, Column: c.ColumnName}
+	d := tableDetail(c.Table)
+	d.Column = c.ColumnName
+	return d
 }
 
 // IsDestructive reports whether the change loses data.
@@ -286,7 +309,9 @@ func (c *AlterColumnChange) Type() Kind { return AlterColumn }
 
 // Detail is the table and the column of the change.
 func (c *AlterColumnChange) Detail() Detail {
-	return Detail{Table: c.Table, Column: c.ColumnName, Alter: c.Kind.Name()}
+	d := tableDetail(c.Table)
+	d.Column, d.Alter = c.ColumnName, c.Kind.Name()
+	return d
 }
 
 // Describe renders the change for the plan output.
@@ -332,7 +357,9 @@ func (c *RenameColumnChange) Type() Kind { return RenameColumn }
 
 // Detail is the table and the column of the change.
 func (c *RenameColumnChange) Detail() Detail {
-	return Detail{Table: c.Table, Column: c.NewName, PreviousName: c.OldName}
+	d := tableDetail(c.Table)
+	d.Column, d.PreviousName = c.NewName, c.OldName
+	return d
 }
 
 // Describe renders the change for the plan output.
@@ -356,7 +383,9 @@ func (c *RenameTableChange) Type() Kind { return RenameTable }
 
 // Detail is the table under its new name and the old name as the previous one.
 func (c *RenameTableChange) Detail() Detail {
-	return Detail{Table: TablePath{Catalog: c.OldPath.Catalog, Schema: c.OldPath.Schema, Name: c.NewName}, PreviousName: c.OldPath.Name}
+	d := tableDetail(TablePath{Catalog: c.OldPath.Catalog, Schema: c.OldPath.Schema, Name: c.NewName})
+	d.PreviousName = c.OldPath.Name
+	return d
 }
 
 // IsDestructive reports whether the change loses data.
@@ -494,7 +523,9 @@ func (c *DropTableChange) Describe() string {
 }
 
 // SQL is the DDL statement that applies the change.
-func (c *DropTableChange) SQL() string { return fmt.Sprintf("DROP TABLE %s", c.Table.FullName()) }
+func (c *DropTableChange) SQL() string {
+	return fmt.Sprintf("DROP TABLE IF EXISTS %s", c.Table.FullName())
+}
 
 // CreateTableChange creates a new table in UC.
 type CreateTableChange struct {

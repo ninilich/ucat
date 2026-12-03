@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.26" }
-      - run: go install github.com/ninilich/ucat@v1.0.0
+      - run: go install github.com/ninilich/ucat@latest
       - run: ucat validate
       - run: ucat plan -t prod --show-sql
 
@@ -64,12 +64,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.26" }
-      - run: go install github.com/ninilich/ucat@v1.0.0
+      - run: go install github.com/ninilich/ucat@latest
       - run: ucat apply -t prod --auto-approve
 ```
 
-The example builds ucat at the pinned version `v1.0.0` with Go. You can also download the binary of that release from
-[GitHub Releases](https://github.com/ninilich/ucat/releases). Adjust the version, the names and the paths to your project. The `prod` environment
+The example builds the latest release of ucat with Go. To get the same ucat on every run, replace `latest` with a version (for
+example `@v1.1.0`) or download the binary of a release from
+[GitHub Releases](https://github.com/ninilich/ucat/releases). Adjust the names and the paths to your project. The `prod` environment
 can hold an approval rule, a manual gate before `apply`. `plan` and `apply` use different environments, each with its
 own secrets (the same names, different values), so `plan` runs as a read-only service principal: see the next section.
 
@@ -127,7 +128,8 @@ Two ways, both explicit:
 - Set `drop: true` in the table file and merge; `apply --auto-approve` drops it. Delete the file in a later commit.
 - Run `ucat drop -t prod --schema <s> --table <t> --auto-approve` for a table that has no YAML file. ucat does not read
   git: a script of your own can find the deleted files with `git diff --name-status`. The table name is the `name:`
-  inside the file, so read it from the old version with `git show <base>:<path>`.
+  inside the file, so read it from the old version with `git show <base>:<path>`. A table that is already gone is only a
+  warning (exit code 0), so a repeated run is safe; a view or an external table is refused.
 
 ## Machine-readable output
 

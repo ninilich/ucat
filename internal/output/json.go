@@ -28,11 +28,15 @@ type jsonSummary struct {
 }
 
 // jsonChange is one change of the plan (and the failed change of an apply result).
-// Step is the 1-based position in the plan. Catalog, Schema and Table are UC names; for a table
-// rename Table is the new name and PreviousName the old one, for a column rename Column is the new
-// name. Path is catalog.schema.table without SQL quoting.
+// Object is the kind of Unity Catalog object ("table") and ObjectType its variety ("managed"; absent for
+// an object without one), both taken from change.Detail. Step is the 1-based position in the plan.
+// Catalog, Schema and Table are UC names; for a table rename Table is the new name and PreviousName
+// the old one, for a column rename Column is the new name. Path is catalog.schema.table without SQL
+// quoting.
 type jsonChange struct {
 	Op           string `json:"op"`
+	Object       string `json:"object"`
+	ObjectType   string `json:"object_type,omitempty"`
 	Step         int    `json:"step"`
 	Catalog      string `json:"catalog"`
 	Schema       string `json:"schema"`
@@ -51,6 +55,8 @@ func newJSONChange(step int, ch change.Change) jsonChange {
 	d := ch.Detail()
 	return jsonChange{
 		Op:           ch.Type().Op(),
+		Object:       d.Object,
+		ObjectType:   d.ObjectType,
 		Step:         step,
 		Catalog:      d.Table.Catalog,
 		Schema:       d.Table.Schema,

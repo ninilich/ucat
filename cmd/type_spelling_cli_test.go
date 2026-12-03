@@ -185,6 +185,7 @@ func TestCLI_WhitespaceInWord_PullRejectsBeforeBackend(t *testing.T) {
 // block it. Fixed by fact.
 func TestCLI_Drop_IgnoresBadTypeInTableFiles(t *testing.T) {
 	mock, _ := wsTypeProject(t, "BIG INT")
+	mock.SetFixture(pullDevSilver, []*backend.LiveTable{liveOrders("id")})
 	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, 1, countApplied(mock))

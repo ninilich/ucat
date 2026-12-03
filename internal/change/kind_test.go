@@ -82,7 +82,14 @@ func TestKind_opPanicsForUnknown(t *testing.T) {
 	assert.Panics(t, func() { _ = change.Kind(-1).Op() })
 }
 
-// Detail of every Kind: the table (the new name for a table rename), the column, the previous name and
+// The values of the --json fields object and object_type of every change today; the literals are
+// the contract, so the test does not use the change package constants.
+const (
+	jsonObject     = "table"
+	jsonObjectType = "managed"
+)
+
+// Detail of every Kind: the object and its type (a managed table today), the table (the new name for a table rename), the column, the previous name and
 // the alter subtype that plan --json shows. A new Kind without a row fails the test.
 func TestKinds_Detail(t *testing.T) {
 	tbl := change.TablePath{Catalog: "c", Schema: "s", Name: "t"}
@@ -93,17 +100,17 @@ func TestKinds_Detail(t *testing.T) {
 	samples[change.RenameColumn] = &change.RenameColumnChange{Base: change.Base{Table: tbl}, OldName: "o", NewName: "n"}
 	samples[change.AlterColumn] = &change.AlterColumnChange{Base: change.Base{Table: tbl}, ColumnName: "q", Kind: change.AlterComment}
 	want := map[change.Kind]change.Detail{
-		change.AddColumn:          {Table: tbl, Column: "a"},
-		change.DropColumn:         {Table: tbl, Column: "d"},
-		change.AlterColumn:        {Table: tbl, Column: "q", Alter: "comment"},
-		change.RenameColumn:       {Table: tbl, Column: "n", PreviousName: "o"},
-		change.RenameTable:        {Table: tbl2, PreviousName: "t"},
-		change.SetTBLProperties:   {Table: tbl},
-		change.UnsetTBLProperties: {Table: tbl},
-		change.AlterClustering:    {Table: tbl},
-		change.AlterTableComment:  {Table: tbl},
-		change.DropTable:          {Table: tbl},
-		change.CreateTable:        {Table: tbl},
+		change.AddColumn:          {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl, Column: "a"},
+		change.DropColumn:         {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl, Column: "d"},
+		change.AlterColumn:        {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl, Column: "q", Alter: "comment"},
+		change.RenameColumn:       {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl, Column: "n", PreviousName: "o"},
+		change.RenameTable:        {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl2, PreviousName: "t"},
+		change.SetTBLProperties:   {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
+		change.UnsetTBLProperties: {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
+		change.AlterClustering:    {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
+		change.AlterTableComment:  {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
+		change.DropTable:          {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
+		change.CreateTable:        {Object: jsonObject, ObjectType: jsonObjectType, Table: tbl},
 	}
 	for ct := change.Kind(0); ct < change.KindCount; ct++ {
 		w, ok := want[ct]

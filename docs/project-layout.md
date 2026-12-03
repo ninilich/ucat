@@ -29,7 +29,8 @@ workspace:
   warehouse_id: abc123      # default SQL warehouse; a target can override it
 ```
 
-`tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables.
+`tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables. `pull` writes its
+files under `tables_dir`, so with `..` it can write outside the project root.
 
 | Field | Required | Meaning |
 |---|---|---|

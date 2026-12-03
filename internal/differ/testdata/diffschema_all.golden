@@ -10,7 +10,7 @@ change 2: alter_column destructive=false table=`prod`.`silver`.`mid`
   sql: "ALTER TABLE `prod`.`silver`.`mid` ALTER COLUMN `id` TYPE STRING"
 change 3: drop_table destructive=true table=`prod`.`silver`.`gone`
   describe: drop table `prod`.`silver`.`gone`
-  sql: "DROP TABLE `prod`.`silver`.`gone`"
+  sql: "DROP TABLE IF EXISTS `prod`.`silver`.`gone`"
 diag: warning|drop: true but table not in UC - file can be removed|tables/silver/already_gone.yml
 == rename_from table not renamed yet
 change 0: rename_table destructive=false table=`prod`.`silver`.`old`
@@ -34,7 +34,7 @@ diags: none
 == rename_from with drop
 change 0: drop_table destructive=true table=`prod`.`silver`.`new`
   describe: drop table `prod`.`silver`.`new`
-  sql: "DROP TABLE `prod`.`silver`.`new`"
+  sql: "DROP TABLE IF EXISTS `prod`.`silver`.`new`"
 diags: none
 == rename_from with drop and nothing live
 changes: none

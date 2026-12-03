@@ -47,13 +47,19 @@ LoadConfig -> ValidateLocal -> DiffSchema -> planner.Plan -> preflight.Run -> ex
 - **Name rules** live in `internal/config/names.go`: case folding, logical names, Unity Catalog names, reserved Windows names.
 - **Errors** go to stderr with a location (`file:line`); a command returns an error, it does not call `os.Exit`.
 - **No state file.** Anything that needs the live state reads it through the backend.
+- **"Not set" is not "empty".** A new optional YAML key tells apart a key that is absent (ucat does not manage it) from one
+  that is set to an empty value (ucat makes it empty). Use a pointer or an explicit null for the second case, as
+  `tblproperties` does (`map[string]*string`, `nil` means unset). Tags, comments and TTL should follow the same pattern.
+- **Table types.** `ListTables` returns every table type of a schema. `LiveTable.IsManagedDelta()` says which tables ucat
+  manages; the differ, `pull` and `drop` decide what to do with the others, so a new command must not assume that every
+  listed table is managed Delta.
 - **Compatibility:** in 1.x only optional YAML keys and JSON fields are added.
 
 ## Backend interface
 
 ```go
 type UCBackend interface {
-    ListTables(ctx, schema) ([]*LiveTable, error)
+    ListTables(ctx, schema) ([]*LiveTable, error) // tables of every type; see LiveTable.IsManagedDelta
     ApplyChange(ctx, ch change.Change) error
     CheckWarehouse(ctx) error
     GetTableProperties(ctx, catalog, schema, table) (map[string]string, error)

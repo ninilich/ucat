@@ -72,11 +72,10 @@
         </div>
 
         <ul class="trust" aria-label="Release status">
-          <li><a href="https://github.com/ninilich/ucat/releases/latest">v1.0 stable</a></li>
+          <li><a href="https://github.com/ninilich/ucat/releases/latest">v1.1 stable</a></li>
           <li><a href="https://github.com/ninilich/ucat/blob/main/LICENSE">Apache 2.0</a></li>
           <li><a href="https://github.com/ninilich/ucat/actions/workflows/ci.yml">CI on Linux, macOS and Windows</a></li>
           <li><a href="https://github.com/ninilich/ucat/releases/latest">Signed releases (cosign)</a></li>
-          <li><a href="https://github.com/ninilich/ucat/blob/main/docs/project-layout.md#compatibility">1.x adds only optional keys: your files keep their meaning</a></li>
         </ul>
         <div class="sub" id="why">
           <h2>Sound familiar?</h2>
@@ -195,6 +194,25 @@ Plan: 0 to add, 1 to change, 0 to destroy.</code></pre>
           <div class="card"><h3>Built for CI/CD</h3><p>Exit codes, <code>--detailed-exitcode</code>, <code>--json</code>. One binary for Linux, macOS and Windows.</p></div>
           <div class="card"><h3>Start from what you have</h3><p><code>ucat pull</code> writes YAML from tables that already exist.</p></div>
         </div>
+        <h3 class="covers-title">What <span class="uc">u<span>cat</span></span> covers</h3>
+        <div class="grid covers">
+          <div class="card"><h3>Yes</h3><ul>
+            <li>Managed Delta tables in Unity Catalog</li>
+            <li>Create tables, add, change, rename and drop columns</li>
+            <li>Table and column comments, <code>NOT NULL</code>, table properties</li>
+            <li>Liquid clustering; partitioning when a table is created</li>
+            <li>Rename and drop a table</li>
+            <li><code>ucat pull</code> to start from existing tables</li>
+            <li>Plan, <code>--show-sql</code>, <code>--json</code>, exit codes for CI</li>
+          </ul></div>
+          <div class="card"><h3>Not yet</h3><ul>
+            <li>Views, external tables, materialized views, streaming tables: <span class="uc">u<span>cat</span></span> stops with an error and changes nothing</li>
+            <li>Managed Iceberg tables: not supported, and not told apart from Delta</li>
+            <li>Creating catalogs and schemas</li>
+            <li>Tags, grants, owners, primary and foreign keys, row filters, column masks</li>
+            <li>Changing a column type (except <code>varchar(n)</code> to <code>STRING</code>)</li>
+          </ul><p><a href="https://github.com/ninilich/ucat/blob/main/docs/limitations.md">The full list</a></p></div>
+        </div>
       </section>
 
       <section class="panel" id="compare" data-title="Compare">
@@ -259,7 +277,7 @@ Plan: 0 to add, 1 to change, 0 to destroy.</code></pre>
 
         <div class="cmp-blocks">
           <h3>What <span class="uc">u<span>cat</span></span> adds on top</h3>
-          <p>Explicit renames with <code>rename_from</code>. Checks while planning, before any DDL runs: an unsupported column type change, a new <code>NOT NULL</code> column, a column drop on a table without column mapping. <code>ucat pull</code>, which writes YAML from tables that already exist.</p>
+          <p>Explicit renames with <code>rename_from</code>. Checks while planning, before any DDL runs: an unsupported column type change, a new <code>NOT NULL</code> column, a column drop on a table without column mapping, a table name that is already a view or an external table. <code>ucat pull</code>, which writes YAML from tables that already exist.</p>
           <h3>Use together</h3>
           <ul>
             <li><strong>Terraform</strong> manages catalogs, schemas and grants; <span class="uc">u<span>cat</span></span> manages the tables inside them.</li>

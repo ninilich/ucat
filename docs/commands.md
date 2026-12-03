@@ -103,13 +103,17 @@ exit code 1).
 ucat drop -t dev --schema silver --table orders --auto-approve
 ```
 
-Drops one table without looking for its YAML file. Use it only for tables ucat manages: it sends `DROP TABLE` without
-checking the kind of the object. It is meant for pipelines that find deleted files themselves (see
-[CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. A missing table is an error
-(`DROP TABLE` runs without `IF EXISTS`), so a typo in `--table` is not silently ignored; `drop: true` in a file is
-different: a table that is already gone is only a warning. `--auto-approve` is required.
-After Ctrl+C: before the `DROP` is sent nothing is dropped; once it is sent it is awaited. After a second signal the
-outcome is unknown, so check with `ucat plan` or `ucat pull`.
+Drops one table without looking for its YAML file. It is meant for pipelines that find deleted files themselves (see
+[CI/CD](ci-cd.md#deleting-tables-from-a-pipeline)). `--schema` is the logical name. `--auto-approve` is required.
+
+Before it sends anything, `drop` reads the kind of the object (the table name is matched without regard to case, as in Unity Catalog). A managed Delta table is dropped (`DROP TABLE IF EXISTS`).
+A view, an external table, a materialized view or a streaming table is refused with an error
+(exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A managed Iceberg table is not
+told from a Delta table (see [Limitations](limitations.md#not-in-v1)) and is dropped. A table that does not exist is a
+warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.
+`drop: true` in a file works the same way.
+After Ctrl+C: before the `DROP` is sent (the lookup of the table included) nothing is dropped; once it is sent it is
+awaited. After a second signal the outcome is unknown, so check with `ucat plan` or `ucat pull`.
 
 ## pull
 
@@ -119,9 +123,11 @@ ucat pull -t dev --catalog main --schema silver
 ucat pull -t dev --force --tblproperties 'delta.*'
 ```
 
-Writes the managed tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
-(`tables/<schema>/<table>.yml`). Tables that are already defined in some file are skipped unless `--force`, which
-rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
+Writes the managed Delta tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
+(`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently.
+A managed Iceberg table is not told from a Delta table, so a file is written for it (see
+[Limitations](limitations.md#not-in-v1)). Tables that are already defined in some file are skipped unless
+`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
 written unless selected by `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`), because Delta and
 Databricks set many system properties of their own, and applying them from your YAML could fail or upgrade the table
 protocol. With `--force` a property that is already in the file is dropped from it unless you select it again.
@@ -166,6 +172,8 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
   "changes": [
     {
       "op": "add_column",
+      "object": "table",
+      "object_type": "managed",
       "step": 1,
       "catalog": "dev",
       "schema": "silver",
@@ -181,7 +189,10 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
 ```
 
 `op` is one of `create_table`, `rename_table`, `set_tbl_properties`, `unset_tbl_properties`, `alter_clustering`,
-`alter_table_comment`, `add_column`, `rename_column`, `alter_column`, `drop_column`, `drop_table`. Optional fields:
+`alter_table_comment`, `add_column`, `rename_column`, `alter_column`, `drop_column`, `drop_table`. `object` is the kind of
+Unity Catalog object the change is about: always `table` today, and other values (such as `schema` or `volume`) may
+appear later. `object_type` is the variety of the object: `managed` for a table today; it is absent for an object with
+no variety. For an object that is not a table, `table` and `path` may be empty. Optional fields:
 `column`, `previous_name` (a rename), `alter` (`type`, `comment` or `nullable`, for `alter_column`). `path` has no SQL
 quotes. `description` and `sql` are for people; do not parse them. An empty plan prints `"changes": []`.
 When planning fails, no JSON is printed and the exit code is 1.
