@@ -360,3 +360,9 @@ h3 { font-size: 1.1rem; }
   .js .panel.active { animation: none; }
   * { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.covers-title { margin-top: 40px; }
+.grid.covers { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.card ul { margin: 0; padding-left: 1.2em; color: var(--muted); }
+.card ul li { margin: 0 0 6px; }
+.card:hover ul { color: var(--ink); }

@@ -83,7 +83,7 @@ ucat manages **managed Delta** tables only. The error means that a table file na
 Unity Catalog as something else: a view (`as a VIEW`), an external table (`as an EXTERNAL`), a materialized view, a
 streaming table. `plan`, `apply` and `validate -t` stop before
 any SQL runs. Rename or remove the other object, or give the table file another name. With `rename_from`, the message
-names the old object when that one is the problem. `ucat drop` and `drop: true` refuse such objects in the same way, so
+names the old object when that one is the problem. `ucat drop` and `drop: true` refuse such objects too, with `table "..." is a VIEW; ucat drops managed Delta tables only`, so
 a view is never dropped by mistake.
 
 ## `plan` shows `drop clustering` right after `apply`

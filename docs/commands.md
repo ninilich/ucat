@@ -193,7 +193,7 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
 Unity Catalog object the change is about: always `table` today, and other values (such as `schema` or `volume`) may
 appear later. `object_type` is the variety of the object: `managed` for a table today; it is absent for an object with
 no variety. For an object that is not a table, `table` and `path` may be empty. Optional fields:
-`object_type`, `column`, `previous_name` (a rename), `alter` (`type`, `comment` or `nullable`, for `alter_column`). `path` has no SQL
+`column`, `previous_name` (a rename), `alter` (`type`, `comment` or `nullable`, for `alter_column`). `path` has no SQL
 quotes. `description` and `sql` are for people; do not parse them. An empty plan prints `"changes": []`.
 When planning fails, no JSON is printed and the exit code is 1.
 
