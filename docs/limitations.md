@@ -52,6 +52,8 @@ ucat manages **managed tables** of Unity Catalog:
     [CI/CD](ci-cd.md#concurrent-runs).
 15. **No history table and no data migrations.** ucat keeps no record of what was applied where: git and the output of
     `plan` are the audit trail. It changes the structure of tables, not their data; a backfill is a job of your own.
+16. **`pull` can write outside the project root.** It writes under `tables_dir`, and `tables_dir` may contain `..`
+    (see [Project layout](project-layout.md)), so with `tables_dir: ../tables` the files land next to the project, not in it.
 
 ## Requirements
 
