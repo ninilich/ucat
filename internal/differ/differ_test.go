@@ -32,18 +32,58 @@ func makeTable(name, schema string) config.Table {
 
 // --- 7.1 Column tests ---
 
+// A new column is added at the end unless new_column_position is "declared": then it goes after the
+// column written before it in the file (FIRST when it is the first). The order of existing columns is
+// never managed.
 func TestDiff_addColumn(t *testing.T) {
-	desired := makeTable("orders", "silver")
-	desired.Columns = []config.Column{{Name: litDiscount, Type: typDOUBLE}}
+	col := func(names ...string) []config.Column {
+		var cs []config.Column
+		for _, n := range names {
+			c := config.Column{Name: n, Type: typINT}
+			if n == "renamed" {
+				c.RenameFrom = "old"
+			}
+			cs = append(cs, c)
+		}
+		return cs
+	}
+	const (
+		end      = config.NewColumnEnd
+		declared = config.NewColumnDeclared
+		tbl      = "ALTER TABLE `prod`.`silver`.`orders` ADD COLUMN "
+	)
+	cases := []struct {
+		name, pos     string
+		desired, live []config.Column
+		want          []string // SQL of the changes, in order
+	}{
+		{"end, no position", "", []config.Column{{Name: litDiscount, Type: typDOUBLE}}, nil, []string{tbl + "`discount` DOUBLE"}},
+		{"end", end, col("id", "a"), col("id"), []string{tbl + "`a` INT"}},
+		{"declared, after the previous", declared, col("id", "a"), col("id"), []string{tbl + "`a` INT AFTER `id`"}},
+		{"declared, first", declared, col("a", "id"), col("id"), []string{tbl + "`a` INT FIRST"}},
+		{"declared, several in file order", declared, col("id", "a", "b"), col("id"), []string{tbl + "`a` INT AFTER `id`", tbl + "`b` INT AFTER `a`"}},
+		{"declared, existing order ignored", declared, col("c", "id"), col("id", "c"), nil},
+		{"declared, previous renamed in the same plan", declared, col("id", "renamed", "x"), col("id", "old"),
+			[]string{"ALTER TABLE `prod`.`silver`.`orders` RENAME COLUMN `old` TO `renamed`", tbl + "`x` INT AFTER `renamed`"}},
+		{"declared, case of the previous name", declared, col("ID", "a"), col("id"), []string{tbl + "`a` INT AFTER `ID`"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			desired := makeTable("orders", "silver")
+			desired.Columns = tc.desired
+			desired.NewColumnPosition = tc.pos
+			live := makeTable("orders", "silver")
+			live.Columns = tc.live
 
-	live := makeTable("orders", "silver")
-	live.Columns = []config.Column{}
-
-	changes, diags := differ.Diff(desired, backendtest.LiveOf(live))
-	require.False(t, diags.HasError())
-	require.Len(t, changes, 1)
-	assert.Equal(t, change.AddColumn, changes[0].Type())
-	assert.Equal(t, "ALTER TABLE `prod`.`silver`.`orders` ADD COLUMN `discount` DOUBLE", changes[0].SQL())
+			changes, diags := differ.Diff(desired, backendtest.LiveOf(live))
+			require.False(t, diags.HasError())
+			var got []string
+			for _, ch := range changes {
+				got = append(got, ch.SQL())
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestDiff_addColumn_withComment(t *testing.T) {

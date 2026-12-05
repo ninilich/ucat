@@ -34,7 +34,10 @@ v1 manages **managed tables** in existing schemas. See [Limitations](limitations
   assign automatic clustering to a new table. See [Table YAML](table-yaml.md#clustering-and-partitioning).
 - **A rename hint stays until you remove it.** After the apply `plan` reminds you; ucat never edits your YAML.
 - **The order of columns is not managed.** If the YAML and the table list the columns in a different order, `plan` shows
-  no change. A new column is added at the end of the table, whatever its place in the YAML. ucat does not reorder columns.
+  no change. ucat does not reorder columns. Where a new column goes is set by `new_column_position` in `ucat.yml`: `end`
+  (the default) adds it at the end of the table, whatever its place in the YAML; `declared` adds it after the column written
+  before it in the table file (`FIRST` if it is the first one). With `declared`, a pipeline that inserts by position
+  (`INSERT ... VALUES` without a column list, `SELECT *`) sees the new column in the middle of the table.
 
 ## Who owns a table
 

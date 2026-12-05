@@ -230,6 +230,17 @@ func TestLoadTables_recursive(t *testing.T) {
 	tables, diags := config.LoadTables(root, proj)
 	require.False(t, diags.HasError(), diags)
 	assert.Len(t, tables, 3) // orders, customers, sessions
+	for _, tb := range tables {
+		assert.Empty(t, tb.NewColumnPosition)
+	}
+
+	// new_column_position of ucat.yml reaches every table
+	proj.NewColumnPosition = config.NewColumnDeclared
+	tables, diags = config.LoadTables(root, proj)
+	require.False(t, diags.HasError(), diags)
+	for _, tb := range tables {
+		assert.Equal(t, config.NewColumnDeclared, tb.NewColumnPosition, tb.Name)
+	}
 }
 
 func TestLoadTables_duplicate(t *testing.T) {
@@ -573,7 +584,7 @@ func TestLoadCatalogs_sortedAndSkipsDirs(t *testing.T) {
 	assert.Equal(t, []string{"a", "b", "c"}, names)
 }
 
-func TestLoadProject_AbsoluteTablesDir(t *testing.T) {
+func TestLoadProject_Fields(t *testing.T) {
 	for _, v := range []string{"/a", `\a`, litCX, pathCX, "c:x", `\\srv\share`} {
 		root := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\ntables_dir: '"+v+"'\n"), 0644))
@@ -587,5 +598,21 @@ func TestLoadProject_AbsoluteTablesDir(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\ntables_dir: '"+v+"'\n"), 0644))
 		_, diags := config.LoadProject(root)
 		assert.False(t, diags.HasError(), v)
+	}
+	// new_column_position (same ucat.yml checks): two values, empty is allowed, anything else is an error.
+	for _, v := range []string{"end", "declared", ""} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\nnew_column_position: '"+v+"'\n"), 0644))
+		cfg, diags := config.LoadProject(root)
+		assert.False(t, diags.HasError(), v)
+		assert.Equal(t, v, cfg.NewColumnPosition)
+	}
+	for _, v := range []string{"yaml", "Declared", "after"} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\nnew_column_position: "+v+"\n"), 0644))
+		_, diags := config.LoadProject(root)
+		require.True(t, diags.HasError(), v)
+		assert.Equal(t, `new_column_position must be "end" or "declared" (got "`+v+`")`, diags[0].Summary)
+		assert.Equal(t, "ucat.yml:2", diags[0].Location)
 	}
 }

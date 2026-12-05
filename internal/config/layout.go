@@ -17,6 +17,10 @@ const (
 	TargetsDir = "targets"
 	// DefaultTablesDir is the tables directory when ucat.yml sets no tables_dir.
 	DefaultTablesDir = "tables"
+
+	// NewColumnEnd and NewColumnDeclared are the values of ucat.yml new_column_position.
+	NewColumnEnd      = "end"
+	NewColumnDeclared = "declared"
 	// YAMLExt is the extension of every ucat YAML file; *.yaml files are ignored.
 	YAMLExt = ".yml"
 )

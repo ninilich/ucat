@@ -274,7 +274,7 @@ func (d *columnDiff) renameColumn(col config.Column) bool {
 
 // stepAddAlter is step B: the add/alter pass. Reports whether it failed.
 func (d *columnDiff) stepAddAlter() (failed bool) {
-	for _, col := range d.desired.Columns {
+	for i, col := range d.desired.Columns {
 		if _, wasRenamed := d.renamedDesired[config.FoldName(col.Name)]; wasRenamed {
 			continue // already handled above
 		}
@@ -291,7 +291,17 @@ func (d *columnDiff) stepAddAlter() (failed bool) {
 				failed = true
 				continue
 			}
-			d.addsAlters = append(d.addsAlters, &change.AddColumnChange{Base: change.Base{Table: d.path}, Column: col})
+			add := &change.AddColumnChange{Base: change.Base{Table: d.path}, Column: col}
+			if d.desired.NewColumnPosition == config.NewColumnDeclared {
+				// Renames run first and new columns are added in file order, so the column
+				// declared before this one exists when this ADD COLUMN runs.
+				if i == 0 {
+					add.First = true
+				} else {
+					add.After = d.desired.Columns[i-1].Name
+				}
+			}
+			d.addsAlters = append(d.addsAlters, add)
 		} else if !d.appendColumnAlters(col, liveCol) {
 			failed = true
 		}

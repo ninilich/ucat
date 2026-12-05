@@ -25,6 +25,7 @@ A second YAML document in a file (after `---`) is ignored, with a warning.
 ```yaml
 project: my-platform
 tables_dir: tables          # where the table files are; relative to the project root; default "tables"
+new_column_position: end    # where a new column of an existing table goes: end (default) or declared
 workspace:
   warehouse_id: abc123      # default SQL warehouse; a target can override it
 ```
@@ -36,6 +37,7 @@ files under `tables_dir`, so with `..` it can write outside the project root.
 |---|---|---|
 | `project` | no | Name of the project, for people |
 | `tables_dir` | no | Where the table files are; default `tables` |
+| `new_column_position` | no | Where a new column of an existing table goes: `end` (default) or `declared`, after the column written before it in the table file (`FIRST` if it is the first one). See [Concepts](concepts.md#gotchas) |
 | `workspace.host` | no | Workspace URL; a target can override it |
 | `workspace.warehouse_id` | no | Default SQL warehouse; a target can override it |
 

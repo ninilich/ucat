@@ -305,6 +305,18 @@ func LoadProject(root string) (ProjectConfig, diag.Diagnostics) {
 		})
 		return cfg, diags
 	}
+	if p := cfg.NewColumnPosition; p != "" && p != NewColumnEnd && p != NewColumnDeclared {
+		loc := rel
+		if line := keyLine(data, "new_column_position"); line > 0 {
+			loc = fmt.Sprintf("%s:%d", rel, line)
+		}
+		diags.Append(diag.Diagnostic{
+			Severity: diag.Error,
+			Summary:  fmt.Sprintf("new_column_position must be %q or %q (got %q)", NewColumnEnd, NewColumnDeclared, p),
+			Location: loc,
+		})
+		return cfg, diags
+	}
 	if cfg.TablesDir == "" {
 		cfg.TablesDir = DefaultTablesDir
 	}
@@ -454,6 +466,7 @@ func LoadTables(root string, project ProjectConfig) ([]Table, diag.Diagnostics) 
 
 		// Set SourceFile as relative path from project root
 		table.SourceFile = rel
+		table.NewColumnPosition = project.NewColumnPosition
 
 		// Check for logical duplicate (schema, name)
 		key := joinKey(table.Schema, table.Name)

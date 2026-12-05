@@ -7,10 +7,6 @@ matters to you. In 1.x only optional YAML keys and JSON fields are added; change
 
 Managed tables of Unity Catalog. See [Limitations](docs/limitations.md) for exactly what is in and out.
 
-## v1.x
-
-- A new column is added where it stands in the YAML, not at the end of the table
-
 ## v2
 
 The scope of v2 may change. Not in order of priority.
