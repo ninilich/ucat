@@ -30,6 +30,8 @@ workspace:
   warehouse_id: abc123      # default SQL warehouse; a target can override it
 ```
 
+Without `new_column_position` a new column is added at the end of the table, as before.
+
 `tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables. `pull` writes its
 files under `tables_dir`, so with `..` it can write outside the project root.
 

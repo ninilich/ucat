@@ -36,8 +36,8 @@ ucat manages **managed tables** of Unity Catalog:
    ([column mapping](https://docs.databricks.com/aws/en/delta/delta-column-mapping)). ucat expects
    `delta.columnMapping.mode: name` and does not turn it on itself, because enabling it upgrades the table protocol and
    older readers can no longer read the table.
-9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.** See
-   [Gotchas](concepts.md#gotchas).
+9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.** A new column goes where `new_column_position` says (see [Project layout](project-layout.md)).
+   See [Gotchas](concepts.md#gotchas).
 10. **`apply` is sequential.** One statement at a time. See [CI/CD](ci-cd.md#large-projects) for large projects.
 11. **Names.** Unity Catalog allows names of up to 255 characters, without periods, spaces, slashes or control
     characters, and stores them in lower case ([naming rules](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-names)).

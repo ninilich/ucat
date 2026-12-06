@@ -69,6 +69,9 @@ targets/dev.yml
 tables/
 ```
 
+`ucat.yml` starts with `new_column_position: declared`: a new column of an existing table goes where you write it in the
+table file (see [Project layout](project-layout.md)).
+
 A **target** is an environment (`dev`, `prod`). Each target names its own workspace, warehouse and catalog. Table files
 are the same for every target. See [Project layout](project-layout.md).
 
