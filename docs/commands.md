@@ -111,7 +111,9 @@ Before it sends anything, `drop` reads the kind of the object (the table name is
 A view, an external table, a materialized view or a streaming table is refused with an error
 (exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A managed Iceberg table is not
 told from a Delta table (see [Limitations](limitations.md#not-in-v1)) and is dropped. A table that does not exist is a
-warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.
+warning with exit code 0 (`... does not exist or is not visible to you; nothing to drop`), so a repeated run of a pipeline
+does not fail; a typo in `--table` shows up as that warning. A table that your principal is not allowed to see may give
+the same warning.
 `drop: true` in a file works the same way.
 After Ctrl+C: before the `DROP` is sent (the lookup of the table included) nothing is dropped; once it is sent it is
 awaited. After a second signal the outcome is unknown, so check with `ucat plan` or `ucat pull`.

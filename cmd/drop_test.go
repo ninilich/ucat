@@ -104,7 +104,7 @@ func TestDrop_MissingTable_WarnsAndDropsNothing(t *testing.T) {
 	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "ghost", "--auto-approve")
 	require.NoError(t, err)
 	assert.Equal(t, 0, codeOf(err))
-	assert.Equal(t, "warning: table \"silver.ghost\" does not exist; nothing to drop\n", stderr)
+	assert.Equal(t, "warning: table \"silver.ghost\" does not exist or is not visible to you; nothing to drop\n", stderr)
 	assert.Empty(t, stdout, "no success line for a table that was not dropped")
 	assert.Zero(t, spy.applyCalls)
 }
@@ -117,7 +117,7 @@ func TestDrop_OtherTableOfTheSchema_IsNotTheTable(t *testing.T) {
 
 	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "order", "--auto-approve")
 	require.NoError(t, err)
-	assert.Contains(t, stderr, "does not exist; nothing to drop")
+	assert.Contains(t, stderr, "does not exist or is not visible to you; nothing to drop")
 	assert.Zero(t, spy.applyCalls)
 }
 

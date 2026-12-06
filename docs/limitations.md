@@ -18,7 +18,7 @@ ucat manages **managed tables** of Unity Catalog:
 1. **Only managed Delta tables are managed.** Views, external tables, streaming tables and materialized views are not
    ucat's: `pull` skips them silently and `drop` refuses them. If a YAML table has the name of one of them, `plan`,
    `apply` and `validate -t` stop with an error before any SQL runs, for example
-   `table "silver.orders": exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`.
+   `table "silver.orders": exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only. Rename or remove the table file`.
    **Managed Iceberg tables are not supported and ucat does not tell them from Delta tables.** Unity Catalog reports a
    managed Iceberg table (`CREATE TABLE ... USING ICEBERG`) as `table_type: MANAGED`, `data_source_format: DELTA`, the
    same as a Delta table, so ucat treats it as a Delta table: `pull` writes a file for it, and `plan`, `apply`,

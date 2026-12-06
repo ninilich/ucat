@@ -134,13 +134,13 @@ func Diff(desired config.Table, live *backend.LiveTable) ([]change.Change, diag.
 // foreignTableError is the planning error for a desired table that matches a UC object ucat does not
 // manage. With rename_from the matched object can be the rename source, which the message names.
 func foreignTableError(desired config.Table, live *backend.LiveTable, path change.TablePath) diag.Diagnostic {
-	subject := path.Subject() + ":"
+	subject, hint := path.Subject()+":", "Rename or remove the table file"
 	if live.Name != desired.Name {
-		subject = fmt.Sprintf("%s: rename_from %q", path.Subject(), live.Name)
+		subject, hint = fmt.Sprintf("%s: rename_from %q", path.Subject(), live.Name), "Fix or remove rename_from"
 	}
 	return diag.Diagnostic{
 		Severity: diag.Error,
-		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat v1 manages managed Delta tables only", subject, live.Description()),
+		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat manages managed Delta tables only. %s", subject, live.Description(), hint),
 		Location: desired.SourceFile,
 	}
 }

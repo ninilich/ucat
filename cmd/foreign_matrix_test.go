@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const foreignRule = "ucat v1 manages managed Delta tables only"
+const foreignRule = "ucat manages managed Delta tables only"
 
 // UC spellings and the statement the tests of this file compare against.
 const (
@@ -47,10 +47,10 @@ var liveKinds = []liveKind{
 	{name: "materialized view", tableType: "MATERIALIZED_VIEW", format: ucDelta, describe: "a MATERIALIZED_VIEW"},
 	{name: "streaming table", tableType: "STREAMING_TABLE", format: ucDelta, describe: "a STREAMING_TABLE"},
 	{name: "managed iceberg", tableType: ucManaged, format: ucIceberg, describe: "a managed ICEBERG table",
-		pullWarning: "warning: skipped silver.orders: it is an ICEBERG table; ucat v1 manages Delta tables only\n"},
+		pullWarning: "warning: skipped silver.orders: it is an ICEBERG table; ucat manages Delta tables only\n"},
 	{name: "future type", tableType: "FOREIGN_TABLE", format: ucDelta, describe: "a FOREIGN_TABLE"},
 	{name: "empty type iceberg", tableType: "", format: ucIceberg, describe: "a managed ICEBERG table",
-		pullWarning: "warning: skipped silver.orders: it is an ICEBERG table; ucat v1 manages Delta tables only\n"},
+		pullWarning: "warning: skipped silver.orders: it is an ICEBERG table; ucat manages Delta tables only\n"},
 	{name: "missing", missing: true},
 }
 
@@ -171,7 +171,7 @@ func TestForeignMatrix_Pull(t *testing.T) {
 // noiseWarning is what pull says about the foreign objects of the fixture that nobody asked about: only the
 // Iceberg one is mentioned.
 func noiseWarning() string {
-	return "warning: skipped silver.noise_ice: it is an ICEBERG table; ucat v1 manages Delta tables only\n"
+	return "warning: skipped silver.noise_ice: it is an ICEBERG table; ucat manages Delta tables only\n"
 }
 
 // drop against every kind of live object.
@@ -191,7 +191,7 @@ func TestForeignMatrix_Drop(t *testing.T) {
 				assert.Zero(t, spy.applyCalls, "no DROP may be sent")
 			case k.missing:
 				require.NoError(t, err)
-				assert.Equal(t, "warning: table \"silver.orders\" does not exist; nothing to drop\n", stderr)
+				assert.Equal(t, "warning: table \"silver.orders\" does not exist or is not visible to you; nothing to drop\n", stderr)
 				assert.Empty(t, stdout)
 				assert.Zero(t, spy.applyCalls)
 			default:

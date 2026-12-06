@@ -139,7 +139,7 @@ func (p *puller) managedDelta(schema string, tables []*backend.LiveTable) []*bac
 		case t.TableType == "" || t.TableType == "MANAGED":
 			printDiags(p.errOut, diag.Diagnostics{{
 				Severity: diag.Warning,
-				Summary:  fmt.Sprintf("skipped %s.%s: it is an %s table; ucat v1 manages Delta tables only", schema, t.Name, t.Format),
+				Summary:  fmt.Sprintf("skipped %s.%s: it is an %s table; ucat manages Delta tables only", schema, t.Name, t.Format),
 			}})
 		}
 	}

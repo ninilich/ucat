@@ -77,13 +77,14 @@ Renaming or dropping a column needs `delta.columnMapping.mode: name` on the tabl
 table file and run `apply` again; the property is set first. Note that turning column mapping on upgrades the table
 protocol: older readers will no longer be able to read the table. ucat never turns it on by itself.
 
-## `exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`
+## `exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only`
 
 ucat manages **managed Delta** tables only. The error means that a table file names an object that already exists in
 Unity Catalog as something else: a view (`as a VIEW`), an external table (`as an EXTERNAL`), a materialized view, a
 streaming table. `plan`, `apply` and `validate -t` stop before
-any SQL runs. Rename or remove the other object, or give the table file another name. With `rename_from`, the message
-names the old object when that one is the problem. `ucat drop` and `drop: true` refuse such objects too, with `table "..." is a VIEW; ucat drops managed Delta tables only`, so
+any SQL runs. The message ends with a hint: `Rename or remove the table file`. Rename or remove the other object, or give the table file
+another name. With `rename_from`, the message names the old object when that one is the problem, and the hint is
+`Fix or remove rename_from`. `ucat drop` and `drop: true` refuse such objects too, with `table "..." is a VIEW; ucat drops managed Delta tables only`, so
 a view is never dropped by mistake.
 
 ## `plan` shows `drop clustering` right after `apply`
