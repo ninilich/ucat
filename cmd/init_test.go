@@ -42,7 +42,7 @@ func TestInit_FullFlow(t *testing.T) {
 
 	ucatContent, readErr := os.ReadFile(filepath.Join(tmpDir, "ucat.yml"))
 	require.NoError(t, readErr)
-	assert.Equal(t, "project: myproj\ntables_dir: tables\n", string(ucatContent))
+	assert.Equal(t, "project: myproj\ntables_dir: tables\nnew_column_position: declared\n", string(ucatContent))
 
 	mainCatalog, readErr := os.ReadFile(filepath.Join(tmpDir, "catalogs", "main.yml"))
 	require.NoError(t, readErr)

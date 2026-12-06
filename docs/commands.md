@@ -28,7 +28,8 @@ ucat init
 Asks for the project name, one logical catalog and schema, the target names and, per target, the workspace host, the
 Unity Catalog catalog name and the SQL warehouse ID. An empty answer takes the default in brackets. Every answer is
 checked before a file is written. With one target the default Unity Catalog catalog is the logical name; with several it
-is `<logical>_<target>`. It creates `ucat.yml`, `catalogs/<catalog>.yml`, `targets/<target>.yml` and the tables directory.
+is `<logical>_<target>`. It creates `ucat.yml` (with `new_column_position: declared`: a new column goes where you write it, see
+[Project layout](project-layout.md#ucatyml)), `catalogs/<catalog>.yml`, `targets/<target>.yml` and the tables directory.
 `init` does not roll back: after an error in the middle it lists the files it already created.
 
 ## validate

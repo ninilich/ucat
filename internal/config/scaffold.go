@@ -27,7 +27,7 @@ func marshalYAML(v any) (string, error) {
 
 // ScaffoldProject returns the text of ucat.yml for a new project.
 func ScaffoldProject(project string) (string, error) {
-	return marshalYAML(ProjectConfig{Project: project, TablesDir: DefaultTablesDir})
+	return marshalYAML(ProjectConfig{Project: project, TablesDir: DefaultTablesDir, NewColumnPosition: NewColumnDeclared})
 }
 
 // ScaffoldCatalog returns the text of catalogs/<logicalCatalog>.yml with one schema.
