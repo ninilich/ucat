@@ -3,6 +3,7 @@ package preflight
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/change"
@@ -45,15 +46,21 @@ func (c *ColumnMappingChecker) Check(ctx context.Context, ch change.Change, b ba
 }
 
 // requireColumnMapping checks that delta.columnMapping.mode=name is set on table, either
-// by a SetTBLPropertiesChange earlier in the same plan or in live UC. op ("rename" or "drop") and
+// by a SetTBLPropertiesChange earlier in the same plan or in live UC. A plan that unsets the
+// property for the table (null in the table file) is an error. op ("rename" or "drop") and
 // column name the blocked change in the error. Tables are named by change.TablePath.Label.
 func requireColumnMapping(ctx context.Context, plan []change.Change, table change.TablePath, b backend.UCBackend, op, column string) diag.Diagnostics {
 	livePath := table
+	unset := false
 	for _, planned := range plan {
 		switch p := planned.(type) {
 		case *change.SetTBLPropertiesChange:
 			if p.Table.FullName() == table.FullName() && p.Properties["delta.columnMapping.mode"] == "name" {
 				return nil
+			}
+		case *change.UnsetTBLPropertiesChange:
+			if p.Table.FullName() == table.FullName() && slices.Contains(p.Keys, "delta.columnMapping.mode") {
+				unset = true
 			}
 		case *change.RenameTableChange:
 			// Preflight runs before apply: a table renamed in this plan still lives under its old name.
@@ -64,6 +71,15 @@ func requireColumnMapping(ctx context.Context, plan []change.Change, table chang
 	}
 
 	var diags diag.Diagnostics
+	if unset {
+		// The plan removes column mapping from the table: whatever live has, it will not stay.
+		diags.Append(diag.Diagnostic{
+			Severity: diag.Error,
+			Summary: fmt.Sprintf("%s: column %s %q requires delta.columnMapping.mode: name, but tblproperties sets it to null (ucat does not remove column mapping)",
+				table.Subject(), op, column),
+		})
+		return diags
+	}
 	props, err := b.GetTableProperties(ctx, livePath.Catalog, livePath.Schema, livePath.Name)
 	if err != nil {
 		// A renamed table is read under its old name: say so, the label stays the new one.

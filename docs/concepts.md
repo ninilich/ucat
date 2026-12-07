@@ -104,7 +104,7 @@ that column (it needs column mapping and your `yes`).
 
 Renaming or dropping a column needs `delta.columnMapping.mode: name` on the table. Preflight checks refuse the plan
 otherwise. Turning column mapping on upgrades the table protocol (older readers can no longer read the table), so ucat never turns it on by
-itself.
+itself. A plan that also sets `delta.columnMapping.mode: null` is refused too.
 
 ## Drops
 

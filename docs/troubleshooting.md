@@ -75,7 +75,8 @@ Databricks cannot add a column with `NOT NULL`. Add it as nullable (no `nullable
 
 Renaming or dropping a column needs `delta.columnMapping.mode: name` on the table. Add it under `tblproperties` in the
 table file and run `apply` again; the property is set first. Note that turning column mapping on upgrades the table
-protocol: older readers will no longer be able to read the table. ucat never turns it on by itself.
+protocol: older readers will no longer be able to read the table. ucat never turns it on by itself. The check also fails
+when the same plan sets `delta.columnMapping.mode: null`, because ucat does not remove column mapping from a table.
 
 ## `exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only`
 
