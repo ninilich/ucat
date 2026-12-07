@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -275,7 +277,14 @@ func pullPropsFixture() []*backend.LiveTable {
 
 func pullWithProps(t *testing.T, extra ...string) (props map[string]*string, body, stderr string) {
 	t.Helper()
+	return pullWithList(t, nil, extra...)
+}
+
+// pullWithList is pullWithProps in a project whose ucat.yml has pull_tblproperties: list.
+func pullWithList(t *testing.T, list []string, extra ...string) (props map[string]*string, body, stderr string) {
+	t.Helper()
 	dir := setupTestProject(t)
+	withPullList(t, dir, list...)
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(pullDevSilver, pullPropsFixture())
 	useBackend(t, mock)
@@ -283,6 +292,19 @@ func pullWithProps(t *testing.T, extra ...string) (props map[string]*string, bod
 	_, stderr, err := executeCmdSplit(append([]string{cmdPull, "-t", litDev}, extra...)...)
 	require.NoError(t, err, stderr)
 	return pullLoadTables(t, dir)["orders"].TblProperties, pullReadTable(t, dir, "orders"), stderr
+}
+
+// withPullList sets pull_tblproperties in ucat.yml (no masks = the key is left out).
+func withPullList(t *testing.T, dir string, masks ...string) {
+	t.Helper()
+	if len(masks) == 0 {
+		return
+	}
+	body := defaultProjectYAML + "pull_tblproperties:\n"
+	for _, m := range masks {
+		body += "  - " + m + "\n"
+	}
+	writeFile(t, filepath.Join(dir, "ucat.yml"), body)
 }
 
 func pullKeys(m map[string]*string) []string {
@@ -356,7 +378,7 @@ func TestPull_TblProps_AllWithWarning(t *testing.T) {
 }
 
 func TestPull_TblProps_ParseErrorsBeforeBackend(t *testing.T) {
-	for _, mask := range []string{"a,,b", "*", "a*b", "all,custom.*", "custom.*,all"} {
+	for _, mask := range []string{"a,,b", "*", "a*b", "all,custom.*", "custom.*,all", "none,custom.*", "custom.*,none"} {
 		t.Run(mask, func(t *testing.T) {
 			dir := setupTestProject(t)
 			mock := &backendtest.MockUCBackend{}
@@ -539,6 +561,100 @@ func TestPull_TblProps_EmptyValueIsAbsentFlag(t *testing.T) {
 	assert.Equal(t, bodyDefault, body)
 	assert.Equal(t, errDefault, stderr)
 	assert.NotContains(t, stderr, "--tblproperties")
+
+	// with a list in ucat.yml an empty flag value is the same as no flag: the list is applied
+	propsList, bodyList, errList := pullWithList(t, []string{"custom.*"})
+	propsEmpty, bodyEmpty, errEmpty := pullWithList(t, []string{"custom.*"}, "--tblproperties", "")
+	assert.NotEmpty(t, propsList)
+	assert.Equal(t, propsList, propsEmpty)
+	assert.Equal(t, bodyList, bodyEmpty)
+	assert.Equal(t, errList, errEmpty)
+}
+
+func TestPull_TblProps_ProjectList(t *testing.T) {
+	custom := []string{litCustomTeam, "custom.team2", litCustomNote}
+	cases := []struct {
+		name      string
+		list      []string
+		flag      []string
+		wantKeys  []string
+		inStderr  []string
+		notStderr []string
+	}{
+		{"list only", []string{"custom.*"}, nil, custom, nil, []string{"warning"}},
+		{"flag replaces the list", []string{"custom.*"}, []string{"--tblproperties", litCustomNote}, []string{litCustomNote}, nil, []string{"matched no property"}},
+		{"flag replaces a broad list, its warnings go too", []string{"delta.*", "nothing.*"}, []string{"--tblproperties", litCustomNote}, []string{litCustomNote}, nil, []string{"pull_tblproperties", "can select system properties", "matched no property"}},
+		{"flag replaces, not merges: keys of the list are not written", []string{"custom.team"}, []string{"--tblproperties", "custom.team2"}, []string{"custom.team2"}, nil, nil},
+		{"flag all replaces the list, the list is ignored", []string{"custom.team"}, []string{"--tblproperties", "all"}, slices.Sorted(maps.Keys(pullPropsFixture()[0].Properties)), nil, []string{"pull_tblproperties"}},
+		{"flag with spaces around none turns the list off", []string{"custom.*"}, []string{"--tblproperties", " none "}, nil, nil, []string{"warning"}},
+		{"none turns the list off", []string{"custom.*"}, []string{"--tblproperties", "none"}, nil, nil, []string{"warning"}},
+		{"none suppresses the broad-mask and unmatched warnings of the list", []string{"delta.*", "d*", "nothing.*"}, []string{"--tblproperties", "none"}, nil, nil,
+			[]string{"warning", "pull_tblproperties", "can select system properties", "matched no property"}},
+		{"broad mask names the list", []string{"delta.*"}, nil, []string{"delta.lastCommitTimestamp", "delta.feature.rowTracking", litDeltaMinReaderVersion, propChangeDataFeed},
+			[]string{`warning: pull_tblproperties mask "delta.*" can select system properties`}, []string{"--tblproperties"}},
+		{"unmatched mask names the list", []string{"custom.note", "nothing.*"}, nil, []string{litCustomNote},
+			[]string{`warning: pull_tblproperties mask "nothing.*" matched no property`}, []string{"--tblproperties"}},
+		{"system key never reaches the filter", []string{"custom.note", "clusterByAuto"}, nil, []string{litCustomNote},
+			[]string{`pull_tblproperties mask "clusterByAuto" matched no property`}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			props, _, stderr := pullWithList(t, tc.list, tc.flag...)
+			assert.ElementsMatch(t, tc.wantKeys, pullKeys(props))
+			for _, w := range tc.inStderr {
+				assert.Contains(t, stderr, w)
+			}
+			for _, w := range tc.notStderr {
+				assert.NotContains(t, stderr, w)
+			}
+		})
+	}
+
+	t.Run("force keeps a listed property and drops an unlisted one", func(t *testing.T) {
+		dir := setupTestProject(t)
+		withPullList(t, dir, "custom.note")
+		writeFile(t, pullTableFile(dir, "orders"), "name: orders\nschema: silver\ncolumns:\n  - name: id\n    type: BIGINT\ntblproperties:\n  custom.note: old\n  custom.team: old\n")
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(pullDevSilver, pullPropsFixture())
+		useBackend(t, mock)
+
+		_, stderr, err := executeCmdSplit(cmdPull, "-t", litDev, "--force")
+		require.NoError(t, err, stderr)
+		props := pullLoadTables(t, dir)["orders"].TblProperties
+		assert.Equal(t, []string{litCustomNote}, pullKeys(props))
+		assert.Equal(t, "hello", *props[litCustomNote])
+	})
+
+	t.Run("a list does not change plan: unlisted properties in a table file are diffed as without it", func(t *testing.T) {
+		plan := func(list []string) string {
+			dir := setupTestProject(t)
+			withPullList(t, dir, list...)
+			writeFile(t, pullTableFile(dir, "orders"), "name: orders\nschema: silver\ncolumns:\n  - name: id\n    type: BIGINT\ntblproperties:\n  custom.team: other\n  custom.note: hello\n")
+			mock := &backendtest.MockUCBackend{}
+			mock.SetFixture(pullDevSilver, pullPropsFixture())
+			useBackend(t, mock)
+			out, errOut, err := executeCmdSplit("plan", "-t", litDev)
+			require.NoError(t, err, out+errOut)
+			return out + errOut
+		}
+		without := plan(nil)
+		assert.Contains(t, without, "set 1 tblproperties", "the fixture is expected to differ in custom.team")
+		assert.Equal(t, without, plan([]string{"custom.note"}), "custom.team is not listed but still diffed")
+		assert.Equal(t, without, plan([]string{"nothing.*"}))
+	})
+
+	t.Run("a bad list fails pull, plan and validate with its line and no backend call", func(t *testing.T) {
+		dir := setupTestProject(t)
+		writeFile(t, filepath.Join(dir, "ucat.yml"), defaultProjectYAML+"pull_tblproperties:\n  - all\n")
+		spy := useSpy(t, newSpy(&backendtest.MockUCBackend{}))
+		for _, args := range [][]string{{cmdPull, "-t", litDev}, {"plan", "-t", litDev}, {"validate"}, {"apply", "-t", litDev}} {
+			stdout, stderr, err := executeCmdSplit(args...)
+			require.Error(t, err, args)
+			assert.Contains(t, stdout+stderr+err.Error(), "ucat.yml:4", args)
+			assert.Contains(t, stdout+stderr+err.Error(), `"all" is only allowed as the --tblproperties flag`, args)
+		}
+		assert.Zero(t, spy.factoryCalls)
+	})
 }
 
 func TestPull_TblProps_BroadMaskWarning(t *testing.T) {

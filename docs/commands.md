@@ -124,23 +124,27 @@ awaited. After a second signal the outcome is unknown, so check with `ucat plan`
 ucat pull -t dev
 ucat pull -t dev --catalog main --schema silver
 ucat pull -t dev --force --tblproperties 'delta.*'
+ucat pull -t dev --tblproperties none
 ```
 
 Writes the managed Delta tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
 (`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently.
 A managed Iceberg table is not told from a Delta table, so a file is written for it (see
 [Limitations](limitations.md#not-in-v1)). Tables that are already defined in some file are skipped unless
-`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
-written unless selected by `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`), because Delta and
-Databricks set many system properties of their own, and applying them from your YAML could fail or upgrade the table
-protocol. With `--force` a property that is already in the file is dropped from it unless you select it again.
+`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are
+written only if `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`) or `pull_tblproperties` in
+[`ucat.yml`](project-layout.md#ucatyml) selects them, because Delta and Databricks set many system properties of their
+own, and applying them from your YAML could fail or upgrade the table protocol. The flag replaces the list from
+`ucat.yml`; `--tblproperties none` turns the list off for one run; an empty value counts as no flag. `all` works only as
+the flag, not in the list. With `--force` a property that is already in the file is dropped from it unless the selection
+includes it. A property named exactly `none` or `all` can only be selected with a prefix mask (for example `non*`).
 
 | Flag | Meaning |
 |---|---|
 | `--catalog <logical>` | Only this logical catalog |
 | `--schema <logical>` | Only this schema (requires `--catalog`) |
 | `--force` | Overwrite the files of tables that are already defined |
-| `--tblproperties <list>` | Keys to write |
+| `--tblproperties <list>` | Keys to write (replaces `pull_tblproperties`); `all`, `none` |
 
 ## version
 

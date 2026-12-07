@@ -29,7 +29,8 @@ v1 manages **managed tables** in existing schemas. See [Limitations](limitations
   interface, in a notebook, by a colleague) is removed by the next `apply`, and `plan` shows it as a change.
 - **Table properties are one-way.** ucat sets the properties you list and leaves all others alone, because Databricks and
   Delta add many system properties of their own. So removing a key from the YAML does not unset it. To unset one, write
-  the key with the value `null`.
+  the key with the value `null`. `pull` writes properties only on request (`--tblproperties` or `pull_tblproperties` in
+  `ucat.yml`); nothing else changes.
 - **Declare `clustering` explicitly.** A file without a `clustering` block means no clustering, while Databricks may
   assign automatic clustering to a new table. See [Table YAML](table-yaml.md#clustering-and-partitioning).
 - **A rename hint stays until you remove it.** After the apply `plan` reminds you; ucat never edits your YAML.

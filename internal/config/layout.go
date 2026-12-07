@@ -21,6 +21,10 @@ const (
 	// NewColumnEnd and NewColumnDeclared are the values of ucat.yml new_column_position.
 	NewColumnEnd      = "end"
 	NewColumnDeclared = "declared"
+	// ReservedAll and ReservedNone are the special --tblproperties values (neither is allowed in
+	// the ucat.yml list pull_tblproperties).
+	ReservedAll  = "all"
+	ReservedNone = "none"
 	// YAMLExt is the extension of every ucat YAML file; *.yaml files are ignored.
 	YAMLExt = ".yml"
 )

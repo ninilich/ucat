@@ -78,6 +78,9 @@ type ProjectConfig struct {
 	// also when empty) or NewColumnDeclared (after the column declared before it in the table file).
 	NewColumnPosition string          `yaml:"new_column_position,omitempty"`
 	Workspace         WorkspaceConfig `yaml:"workspace,omitempty"`
+	// PullTblProperties are the tblproperties keys or masks (trailing *) that "ucat pull" writes
+	// when --tblproperties is not given. Used by pull only. "all" and "none" are not allowed here.
+	PullTblProperties []string `yaml:"pull_tblproperties,omitempty"`
 }
 
 // TargetConfig is loaded from targets/<name>.yml.

@@ -101,7 +101,7 @@ tblproperties:
   delta.autoOptimize.optimizeWrite: null   # UNSET this property
 ```
 
-`pull` writes no properties unless you ask (`--tblproperties 'delta.*'`).
+`pull` writes no properties unless you ask (`--tblproperties 'delta.*'`) or list them in `pull_tblproperties` in `ucat.yml`.
 
 ### Renames
 

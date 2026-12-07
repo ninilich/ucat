@@ -24,17 +24,18 @@ func (a *app) newPullCmd() *cobra.Command {
 		Long: `Read the managed tables of the target's schemas from Unity Catalog and write them as table
 YAML files under tables_dir. Existing files are kept unless --force is given. Needs -t <target>.
 Filter with --catalog <logical> or --catalog <logical> --schema <logical> (logical names from
-catalogs/*.yml). tblproperties are not written unless --tblproperties selects them.`,
+catalogs/*.yml). tblproperties are written only if --tblproperties or pull_tblproperties in ucat.yml selects them.`,
 		Example: `  ucat pull -t dev
   ucat pull -t dev --catalog main --schema silver
-  ucat pull -t dev --force --tblproperties 'delta.*'`,
+  ucat pull -t dev --force --tblproperties 'delta.*'
+  ucat pull -t dev --tblproperties none`,
 		RunE: a.runPull,
 	}
 	a.addTargetFlag(pullCmd)
 	pullCmd.Flags().BoolVar(&a.pullForce, "force", false, "overwrite existing files")
 	pullCmd.Flags().StringVar(&a.pullCatalog, "catalog", "", "filter by logical catalog name")
 	pullCmd.Flags().StringVar(&a.pullSchema, "schema", "", "filter by logical schema name (requires --catalog)")
-	pullCmd.Flags().StringVar(&a.pullTblProperties, "tblproperties", "", "tblproperties to write to YAML: comma-separated keys or prefixes ending in * (default none); \"all\" writes every key")
+	pullCmd.Flags().StringVar(&a.pullTblProperties, "tblproperties", "", "tblproperties to write to YAML: comma-separated keys or prefixes ending in * (default: pull_tblproperties of ucat.yml, else none); \"all\" writes every key, \"none\" writes none")
 	return pullCmd
 }
 
@@ -42,11 +43,14 @@ func (a *app) runPull(cmd *cobra.Command, _ []string) error {
 	if a.pullSchema != "" && a.pullCatalog == "" {
 		return fmt.Errorf("--schema requires --catalog")
 	}
-	filter, err := pull.ParseFilter(a.pullTblProperties)
-	if err != nil {
-		return err
+	var filter *pull.Filter
+	if a.pullTblProperties != "" {
+		var err error
+		if filter, err = pull.ParseFilter(a.pullTblProperties); err != nil {
+			return err
+		}
 	}
-	if err = a.requireTarget(cmd); err != nil {
+	if err := a.requireTarget(cmd); err != nil {
 		return err
 	}
 
@@ -55,6 +59,9 @@ func (a *app) runPull(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	resolved := cfg.resolved
+	if filter == nil {
+		filter = pull.FilterFromList(cfg.project.PullTblProperties)
+	}
 
 	if err = validateLocal(cmd, resolved); err != nil {
 		return err

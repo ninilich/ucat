@@ -578,6 +578,8 @@ func TestCLIContract_NoStateLeak(t *testing.T) {
 			pullErr(`unknown schema "nope" in catalog "main"`), pullSkipped},
 		{"pull --tblproperties", upToDate, []string{cmdPull, "-t", litDev, flagTblproperties, "a,,b"}, []string{cmdPull, "-t", litDev},
 			pullErr("--tblproperties"), pullSkipped},
+		{"pull --tblproperties none,x", upToDate, []string{cmdPull, "-t", litDev, flagTblproperties, "none,x"}, []string{cmdPull, "-t", litDev},
+			pullErr("cannot be combined"), pullSkipped},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -248,6 +248,98 @@ func keyLine(data []byte, path ...string) int {
 	return line
 }
 
+// keyItems returns the nodes of the sequence under a top-level key, or nil when it is not found.
+func keyItems(data []byte, key string) []*yaml.Node {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	node := doc.Content[0]
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key && node.Content[i+1].Kind == yaml.SequenceNode {
+			return node.Content[i+1].Content
+		}
+	}
+	return nil
+}
+
+// keyItemLine returns the line of the idx-th (0-based) item of the sequence under a top-level key,
+// or 0 when it is not found.
+func keyItemLine(data []byte, key string, idx int) int {
+	items := keyItems(data, key)
+	if idx < 0 || idx >= len(items) {
+		return 0
+	}
+	return items[idx].Line
+}
+
+// pullTblPropertiesDiags checks the pull_tblproperties list of ucat.yml; the first problem is returned.
+// "all" is a flag-only value, "none" is not a mask, so both are errors here.
+func pullTblPropertiesDiags(rel string, data []byte, list []string) diag.Diagnostics {
+	var diags diag.Diagnostics
+	const key = "pull_tblproperties"
+	first := map[string]int{}
+	// yaml.v3 drops a null item ("-", "~", "null") when decoding into []string (checked), so the list
+	// would be shorter and the item would go unreported; read the entries from the nodes so that it is
+	// reported as an empty entry. An alias item (*name) is resolved to the node it points to.
+	list = append([]string(nil), list...)
+	if n := keyItems(data, key); len(n) > 0 {
+		list = list[:0]
+		for _, it := range n {
+			if it.Kind == yaml.AliasNode && it.Alias != nil {
+				it = it.Alias
+			}
+			if it.Tag == "!!null" {
+				list = append(list, "")
+			} else {
+				list = append(list, it.Value)
+			}
+		}
+	}
+	for i, m := range list {
+		problem := ""
+		switch {
+		case strings.TrimSpace(m) == "":
+			problem = fmt.Sprintf("entry %d is empty", i+1)
+		case m != strings.TrimSpace(m):
+			problem = fmt.Sprintf("entry %d %q has surrounding spaces", i+1, m)
+		case strings.Contains(m, ","):
+			problem = fmt.Sprintf("%q contains a comma; write each key as its own entry", m)
+		case m == "*":
+			problem = "a lone * is not allowed; list the keys or prefix masks you want"
+		case strings.Contains(m, "*") && strings.Index(m, "*") != len(m)-1:
+			problem = fmt.Sprintf("* is only allowed at the end of a mask, got %q", m)
+		case m == ReservedAll:
+			problem = `"all" is only allowed as the --tblproperties flag, not in the list; list the keys or masks instead`
+		case m == ReservedNone:
+			problem = `"none" is not a mask; remove the key to write no properties`
+		default:
+			if j, dup := first[m]; dup {
+				problem = fmt.Sprintf("duplicate mask %q (entries %d and %d)", m, j+1, i+1)
+			} else {
+				first[m] = i
+			}
+		}
+		if problem == "" {
+			continue
+		}
+		loc := rel
+		line := keyItemLine(data, key, i)
+		if line == 0 {
+			line = keyLine(data, key)
+		}
+		if line > 0 {
+			loc = fmt.Sprintf("%s:%d", rel, line)
+		}
+		diags.Append(diag.Diagnostic{Severity: diag.Error, Summary: key + ": " + problem, Location: loc})
+		return diags
+	}
+	return diags
+}
+
 // nameDiag is the Error for a logical or target name that is not a file-safe name (see IsFileSafeName),
 // located at the line of its key in the file; no diagnostic (ok false) for a valid name.
 // The empty name is reported only when emptyIsError (an empty catalog name is check 20 of the validator).
@@ -316,6 +408,9 @@ func LoadProject(root string) (ProjectConfig, diag.Diagnostics) {
 			Location: loc,
 		})
 		return cfg, diags
+	}
+	if d := pullTblPropertiesDiags(rel, data, cfg.PullTblProperties); d.HasError() {
+		return cfg, d
 	}
 	if cfg.TablesDir == "" {
 		cfg.TablesDir = DefaultTablesDir
