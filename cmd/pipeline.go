@@ -222,6 +222,9 @@ func diffAll(errOut io.Writer, refs []backend.SchemaRef, desired map[backend.Sch
 	for i, ref := range refs {
 		changes, diags := differ.DiffSchema(desired[ref], liveTables[i])
 		printDiags(errOut, diags)
+		if !diags.HasError() {
+			printDiags(errOut, differ.AbsentNullWarnings(desired[ref], liveTables[i]))
+		}
 		if diags.HasError() {
 			if failedRef == nil {
 				failedRef = &refs[i]

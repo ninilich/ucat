@@ -110,6 +110,11 @@ YAML, or run `ucat pull -t <target> --force` to write the live comments into the
 
 Properties are one-way, see [Gotchas](concepts.md#gotchas). Set the key to `null` to unset it.
 
+## `tblproperties a: null - already absent in this target`
+
+The file sets the property to `null`, but the live table does not have it, so there is nothing to unset. Remove the
+line, unless another target (for example prod) still has the property and needs the `null`. The plan is not affected.
+
 ## `rename_from "old" can be removed after apply`
 
 Only a warning: the rename is done. Delete the `rename_from` line from the file.

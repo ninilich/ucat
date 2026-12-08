@@ -101,6 +101,10 @@ tblproperties:
   delta.autoOptimize.optimizeWrite: null   # UNSET this property
 ```
 
+A `null` for a property the live table already lacks changes nothing. `plan` and `apply` print one warning per table on
+stderr, for example `warning: table "sales.orders": tblproperties a, b: null - already absent in this target; the line can be removed if no other target needs it (<file>)`.
+The exit code and `--json` output do not change; system properties and tables that do not exist yet get no warning.
+
 `pull` writes no properties unless you ask (`--tblproperties 'delta.*'`) or list them in `pull_tblproperties` in `ucat.yml`.
 
 ### Renames

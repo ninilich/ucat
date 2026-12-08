@@ -249,3 +249,170 @@ func TestPlanCreateTable_ColumnPlural(t *testing.T) {
 		})
 	}
 }
+
+// TestPlan_AbsentNullTblpropWarning: a tblproperty set to null that the live table already lacks gets one
+// warning per table on stderr in plan and apply; the plan, --json output and exit code are unaffected.
+func TestPlan_AbsentNullTblpropWarning(t *testing.T) {
+	const tail = ": null - already absent in this target; the line can be removed if no other target needs it (tables/silver/orders.yml)\n"
+	nullProps := "tblproperties:\n  zeta: null\n  alpha: null\n  clusterByAuto: null\n"
+	cols := tableYAMLOf("orders", "silver")
+	tests := []struct {
+		name     string
+		file     string // table file name (without .yml) in silver
+		yaml     string
+		live     func() *backend.LiveTable
+		wantWarn string // full stderr line, empty = no warning at all
+	}{
+		{"absent keys: one warning, keys sorted, system key skipped", "orders", cols + nullProps,
+			func() *backend.LiveTable {
+				return backendtest.Live(litDev, litSilver, litOrders, backendtest.Col("id", "BIGINT"))
+			},
+			`warning: table "silver.orders": tblproperties alpha, zeta` + tail},
+		{"null key present live: no warning", "orders", cols + "tblproperties:\n  alpha: null\n",
+			func() *backend.LiveTable {
+				l := backendtest.Live(litDev, litSilver, litOrders, backendtest.Col("id", "BIGINT"))
+				l.Properties = map[string]string{"alpha": "1"}
+				return l
+			}, ""},
+		{"drop: true table: no warning", "orders", "name: orders\nschema: silver\ndrop: true\ntblproperties:\n  alpha: null\n",
+			func() *backend.LiveTable { return backendtest.Live(litDev, litSilver, litOrders) }, ""},
+		{"rename_from: checked against the old name", "orders_v2", "name: orders_v2\nschema: silver\nrename_from: orders\ncolumns:\n  - name: id\n    type: BIGINT\ntblproperties:\n  alpha: null\n",
+			func() *backend.LiveTable {
+				return backendtest.Live(litDev, litSilver, litOrders, backendtest.Col("id", "BIGINT"))
+			},
+			`warning: table "silver.orders_v2": tblproperties alpha` + strings.Replace(tail, "orders.yml", "orders_v2.yml", 1)},
+	}
+	for _, tt := range tests {
+		for _, cmd := range []string{"plan", "apply"} {
+			t.Run(tt.name+"/"+cmd, func(t *testing.T) {
+				dir := setupTestProject(t)
+				addTableFile(t, dir, litSilver, tt.file, tt.yaml)
+				mock := &backendtest.MockUCBackend{}
+				mock.SetFixture(silverRef, []*backend.LiveTable{tt.live()})
+				useBackend(t, mock)
+
+				args := []string{cmd, "-t", litDev}
+				if cmd == "apply" {
+					args = append(args, "--auto-approve")
+				}
+				_, stderr, _ := executeCmdSplit(args...)
+				if tt.wantWarn == "" {
+					assert.NotContains(t, stderr, "already absent")
+				} else {
+					assert.Equal(t, 1, strings.Count(stderr, "already absent"), stderr)
+					assert.Contains(t, stderr, tt.wantWarn)
+				}
+			})
+		}
+	}
+}
+
+// TestPlan_AbsentNullTblpropWarning_OtherModes: no warning for a table that does not exist yet, in validate -t
+// or for a foreign object; --json stdout and the --detailed-exitcode code do not change.
+func TestPlan_AbsentNullTblpropWarning_OtherModes(t *testing.T) {
+	yaml := tableYAMLOf("orders", "silver") + "tblproperties:\n  alpha: null\n"
+	setup := func(t *testing.T, live ...*backend.LiveTable) {
+		dir := setupTestProject(t)
+		addTableFile(t, dir, litSilver, litOrders, yaml)
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(silverRef, live)
+		useBackend(t, mock)
+	}
+	existing := func() *backend.LiveTable {
+		return backendtest.Live(litDev, litSilver, litOrders, backendtest.Col("id", "BIGINT"))
+	}
+
+	t.Run("create: no warning", func(t *testing.T) {
+		setup(t)
+		_, stderr, err := executeCmdSplit("plan", "-t", litDev)
+		require.NoError(t, err)
+		assert.NotContains(t, stderr, "already absent")
+	})
+	t.Run("foreign: error only, no null warning", func(t *testing.T) {
+		setup(t, backendtest.Foreign(litDev, litSilver, litOrders, "VIEW", ""))
+		_, stderr, err := executeCmdSplit("plan", "-t", litDev)
+		require.Error(t, err)
+		assert.NotContains(t, stderr, "already absent")
+	})
+	t.Run("validate -t: no warning", func(t *testing.T) {
+		setup(t, existing())
+		_, stderr, err := executeCmdSplit("validate", "-t", litDev)
+		require.NoError(t, err)
+		assert.NotContains(t, stderr, "already absent")
+	})
+	t.Run("json: stdout and exit code unchanged", func(t *testing.T) {
+		setup(t, existing())
+		stdout, stderr, err := executeCmdSplit("plan", "-t", litDev, "--json", "--detailed-exitcode")
+		require.NoError(t, err)
+		assert.Equal(t, 0, codeOf(err))
+		assert.Contains(t, stderr, "already absent")
+		var parsed map[string]any
+		decodeSingleJSON(t, stdout, &parsed)
+
+		// same project without the null line: identical stdout
+		dir := setupTestProject(t)
+		addTableFile(t, dir, litSilver, litOrders, tableYAMLOf("orders", "silver"))
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(silverRef, []*backend.LiveTable{existing()})
+		useBackend(t, mock)
+		plain, plainErr, err := executeCmdSplit("plan", "-t", litDev, "--json", "--detailed-exitcode")
+		require.NoError(t, err)
+		assert.NotContains(t, plainErr, "already absent")
+		assert.Equal(t, plain, stdout)
+	})
+	t.Run("detailed-exitcode: warning only is 0, with a change is 2", func(t *testing.T) {
+		setup(t, existing())
+		_, _, err := executeCmdSplit("plan", "-t", litDev, "--detailed-exitcode")
+		assert.Equal(t, 0, codeOf(err))
+
+		// a real change: the file adds column "extra" that the live table lacks
+		dir := setupTestProject(t)
+		addTableFile(t, dir, litSilver, litOrders, tableYAMLOf("orders", "silver")+"  - name: extra\n    type: STRING\ntblproperties:\n  alpha: null\n")
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(silverRef, []*backend.LiveTable{existing()})
+		useBackend(t, mock)
+		stdout, stderr, err := executeCmdSplit("plan", "-t", litDev, "--detailed-exitcode")
+		assert.Equal(t, 2, codeOf(err))
+		assert.Contains(t, stderr, "already absent")
+		assert.Contains(t, stdout, "extra")
+	})
+
+	t.Run("diff error in the schema: null warning suppressed", func(t *testing.T) {
+		dir := setupTestProject(t)
+		// a new NOT NULL column is a diff error
+		addTableFile(t, dir, litSilver, litOrders, tableYAMLOf("orders", "silver")+"  - name: n\n    type: INT\n    nullable: false\ntblproperties:\n  alpha: null\n")
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(silverRef, []*backend.LiveTable{existing()})
+		useBackend(t, mock)
+		_, stderr, err := executeCmdSplit("plan", "-t", litDev)
+		require.Error(t, err)
+		assert.Contains(t, stderr, `column "n"`)
+		assert.NotContains(t, stderr, "already absent")
+	})
+
+	t.Run("two schemas: one warning per table, in its own schema; failing schema has none", func(t *testing.T) {
+		dir := setupTestProject(t)
+		addGoldSchema(t, dir)
+		addTableFile(t, dir, "silver", "sb", tableYAML("silver", "sb", "tblproperties:\n  s1: null\n"))
+		addTableFile(t, dir, "gold", "gb", tableYAML("gold", "gb", "tblproperties:\n  g1: null\n  g2: null\n"))
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(goldRef, []*backend.LiveTable{liveTable("gold", "gb")})
+		mock.SetFixture(silverRef, []*backend.LiveTable{liveTable("silver", "sb")})
+		useBackend(t, mock)
+		_, stderr, err := executeCmdSplit("plan", "-t", litDev)
+		require.NoError(t, err)
+		assert.Equal(t, 2, strings.Count(stderr, "already absent"), stderr)
+		assert.Contains(t, stderr, `table "silver.sb": tblproperties s1: null`)
+		assert.Contains(t, stderr, `table "gold.gb": tblproperties g1, g2: null`)
+		assert.Contains(t, stderr, "(tables/silver/sb.yml)")
+		assert.Contains(t, stderr, "(tables/gold/gb.yml)")
+
+		// gold gets a diff error: only gold's warning disappears
+		addTableFile(t, dir, "gold", "gb", tableYAML("gold", "gb", "")+"  - name: n\n    type: INT\n    nullable: false\ntblproperties:\n  g1: null\n")
+		_, stderr, err = executeCmdSplit("plan", "-t", litDev)
+		require.Error(t, err)
+		assert.Equal(t, 1, strings.Count(stderr, "already absent"), stderr)
+		assert.Contains(t, stderr, `table "silver.sb": tblproperties s1: null`)
+		assert.NotContains(t, stderr, `"gold.gb": tblproperties`)
+	})
+}

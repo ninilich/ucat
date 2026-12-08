@@ -357,6 +357,40 @@ func splitProps(desired map[string]*string, live map[string]string) (set map[str
 	return set, unset
 }
 
+// AbsentNullWarnings returns one warning per table whose file has tblproperties set to null for keys
+// the live table already lacks (the null is a no-op there: no UNSET is planned). System keys are
+// skipped. Tables that do not exist live yet (create), are dropped, or are foreign objects get no
+// warning. Used by plan and apply only; validate -t does not call it.
+func AbsentNullWarnings(desired []config.Table, live []*backend.LiveTable) diag.Diagnostics {
+	liveByName := make(map[string]*backend.LiveTable, len(live))
+	for _, t := range live {
+		liveByName[t.Name] = t
+	}
+	var diags diag.Diagnostics
+	for _, d := range desired {
+		l := matchLive(d, liveByName)
+		if d.Drop || l == nil || !l.IsManagedDelta() {
+			continue
+		}
+		var keys []string
+		for k, v := range d.TblProperties {
+			if _, isLive := l.Properties[k]; v == nil && !isLive && !backend.IsSystemTblPropKey(k) {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		diags.Append(diag.Diagnostic{
+			Severity: diag.Warning,
+			Summary:  fmt.Sprintf("%s: tblproperties %s: null - already absent in this target; the line can be removed if no other target needs it", pathOf(d).Subject(), strings.Join(keys, ", ")),
+			Location: d.SourceFile,
+		})
+	}
+	return diags
+}
+
 // normalizeType returns the form of a column type used only for comparison: lower case with all
 // whitespace removed, except inside backtick-quoted identifiers (kept as is, apart from case),
 // and with the Spark DECIMAL defaults spelled out (see expandDecimalDefaults).

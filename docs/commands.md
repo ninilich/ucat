@@ -41,7 +41,7 @@ ucat validate -t dev     # plus Unity Catalog
 
 Local checks cover `ucat.yml`, catalogs, targets and tables: syntax, unknown keys, names, types, duplicates, references
 to schemas, mutually exclusive options. With `-t` ucat also checks that every catalog and schema exists, that the
-warehouse is reachable, and reports the warnings of the diff (for example a `rename_from` that can be removed). It also
+warehouse is reachable, and reports the warnings of the diff (for example a `rename_from` that can be removed; not the `tblproperties ...: null - already absent` hint, which only `plan` and `apply` print). It also
 reports planning errors such as an unsupported type change. When a check fails the command exits with code 1 and
 `Error: live validation failed for <check>` (for example `schema dev.silver`) naming the first failed one; a schema
 with planning errors still shows `✓ schema dev.silver exists`, the errors are printed on stderr. Permissions are not
