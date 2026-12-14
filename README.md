@@ -13,6 +13,7 @@
   <a href="https://ucat.dev/">Website</a> ·
   <a href="docs/getting-started.md">Getting started</a> ·
   <a href="docs/README.md">Documentation</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://github.com/ninilich/ucat/actions/workflows/ci.yml"><img src="https://github.com/ninilich/ucat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
