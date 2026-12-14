@@ -75,15 +75,17 @@ Databricks cannot add a column with `NOT NULL`. Add it as nullable (no `nullable
 
 Renaming or dropping a column needs `delta.columnMapping.mode: name` on the table. Add it under `tblproperties` in the
 table file and run `apply` again; the property is set first. Note that turning column mapping on upgrades the table
-protocol: older readers will no longer be able to read the table. ucat never turns it on by itself.
+protocol: older readers will no longer be able to read the table. ucat never turns it on by itself. The check also fails
+when the same plan sets `delta.columnMapping.mode: null`, because ucat does not remove column mapping from a table.
 
-## `exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`
+## `exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only`
 
 ucat manages **managed Delta** tables only. The error means that a table file names an object that already exists in
 Unity Catalog as something else: a view (`as a VIEW`), an external table (`as an EXTERNAL`), a materialized view, a
 streaming table. `plan`, `apply` and `validate -t` stop before
-any SQL runs. Rename or remove the other object, or give the table file another name. With `rename_from`, the message
-names the old object when that one is the problem. `ucat drop` and `drop: true` refuse such objects too, with `table "..." is a VIEW; ucat drops managed Delta tables only`, so
+any SQL runs. The message ends with a hint: `Rename or remove the table file`. Rename or remove the other object, or give the table file
+another name. With `rename_from`, the message names the old object when that one is the problem, and the hint is
+`Fix or remove rename_from`. `ucat drop` and `drop: true` refuse such objects too, with `table "..." is a VIEW; ucat drops managed Delta tables only`, so
 a view is never dropped by mistake.
 
 ## `plan` shows `drop clustering` right after `apply`
@@ -107,6 +109,11 @@ YAML, or run `ucat pull -t <target> --force` to write the live comments into the
 ## A table property did not disappear when I removed it from the YAML
 
 Properties are one-way, see [Gotchas](concepts.md#gotchas). Set the key to `null` to unset it.
+
+## `tblproperties a: null - already absent in this target`
+
+The file sets the property to `null`, but the live table does not have it, so there is nothing to unset. Remove the
+line, unless another target (for example prod) still has the property and needs the `null`. The plan is not affected.
 
 ## `rename_from "old" can be removed after apply`
 
@@ -144,6 +151,15 @@ the schema in Unity Catalog first.
 ## `--schema` or `--table` matches nothing
 
 The selectors take the logical names of the YAML, without regard to case. The error lists what is available.
+
+## `pull_tblproperties: ...` or `--tblproperties: ...` error
+
+Both the list in `ucat.yml` and the flag follow the same rules: keys and masks only, a `*` only at the end of a mask.
+Errors in the list carry the line of the entry (`ucat.yml:<line>`) and stop `validate`, `plan`, `apply` and `pull`, for
+example `pull_tblproperties: entry 2 is empty`, or `"all" is only allowed as the --tblproperties flag, not in the list`.
+Errors in the flag stop `pull` before it reads anything, for example `--tblproperties: "none" cannot be combined with
+other masks`. Fix the entry: write one key or mask per entry, without spaces around it, and use `all` and `none` only as
+the flag value. See [Commands](commands.md#pull).
 
 ## Something else
 

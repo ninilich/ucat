@@ -119,7 +119,7 @@ func checkDroppable(cmd *cobra.Command, b backend.UCBackend, drop *change.DropTa
 	if live == nil {
 		printDiags(cmd.ErrOrStderr(), diag.Diagnostics{{
 			Severity: diag.Warning,
-			Summary:  fmt.Sprintf("%s does not exist; nothing to drop", drop.Table.Subject()),
+			Summary:  fmt.Sprintf("%s does not exist or is not visible to you; nothing to drop", drop.Table.Subject()),
 		}})
 		return false, nil
 	}

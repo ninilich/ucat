@@ -29,12 +29,18 @@ v1 manages **managed tables** in existing schemas. See [Limitations](limitations
   interface, in a notebook, by a colleague) is removed by the next `apply`, and `plan` shows it as a change.
 - **Table properties are one-way.** ucat sets the properties you list and leaves all others alone, because Databricks and
   Delta add many system properties of their own. So removing a key from the YAML does not unset it. To unset one, write
-  the key with the value `null`.
+  the key with the value `null`. If the table already lacks that property, `plan` and `apply` plan nothing and print one
+  warning per table (`tblproperties a, b: null - already absent in this target; ...`): the line can go unless another
+  target still needs it. `validate -t` does not print it. `pull` writes properties only on request (`--tblproperties` or `pull_tblproperties` in
+  `ucat.yml`); nothing else changes.
 - **Declare `clustering` explicitly.** A file without a `clustering` block means no clustering, while Databricks may
   assign automatic clustering to a new table. See [Table YAML](table-yaml.md#clustering-and-partitioning).
 - **A rename hint stays until you remove it.** After the apply `plan` reminds you; ucat never edits your YAML.
 - **The order of columns is not managed.** If the YAML and the table list the columns in a different order, `plan` shows
-  no change. A new column is added at the end of the table, whatever its place in the YAML. ucat does not reorder columns.
+  no change. ucat does not reorder columns. Where a new column goes is set by `new_column_position` in `ucat.yml`: `end`
+  (the default) adds it at the end of the table, whatever its place in the YAML; `declared` adds it after the column written
+  before it in the table file (`FIRST` if it is the first one). With `declared`, a pipeline that inserts by position
+  (`INSERT ... VALUES` without a column list, `SELECT *`) sees the new column in the middle of the table.
 
 ## Who owns a table
 
@@ -101,7 +107,7 @@ that column (it needs column mapping and your `yes`).
 
 Renaming or dropping a column needs `delta.columnMapping.mode: name` on the table. Preflight checks refuse the plan
 otherwise. Turning column mapping on upgrades the table protocol (older readers can no longer read the table), so ucat never turns it on by
-itself.
+itself. A plan that also sets `delta.columnMapping.mode: null` is refused too.
 
 ## Drops
 

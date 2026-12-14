@@ -235,6 +235,9 @@ func (k AlterKind) Name() string {
 type AddColumnChange struct {
 	Base
 	Column config.Column
+	// After is the column the new one goes after; First puts it first. Both empty: at the end.
+	After string
+	First bool
 }
 
 // Type is the Kind of the change.
@@ -249,7 +252,14 @@ func (c *AddColumnChange) Detail() Detail {
 
 // Describe renders the change for the plan output.
 func (c *AddColumnChange) Describe() string {
-	return fmt.Sprintf("add column %q %s", c.Column.Name, c.Column.Type)
+	s := fmt.Sprintf("add column %q %s", c.Column.Name, c.Column.Type)
+	switch {
+	case c.First:
+		s += " first"
+	case c.After != "":
+		s += fmt.Sprintf(" after %q", c.After)
+	}
+	return s
 }
 
 // SQL is the DDL statement that applies the change.
@@ -257,6 +267,12 @@ func (c *AddColumnChange) SQL() string {
 	s := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.Table.FullName(), sqlIdent(c.Column.Name), c.Column.Type)
 	if c.Column.Comment != "" {
 		s += fmt.Sprintf(" COMMENT '%s'", sqlStr(c.Column.Comment))
+	}
+	switch {
+	case c.First:
+		s += " FIRST"
+	case c.After != "":
+		s += " AFTER " + sqlIdent(c.After)
 	}
 	return s
 }

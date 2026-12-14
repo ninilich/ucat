@@ -18,7 +18,7 @@ ucat manages **managed tables** of Unity Catalog:
 1. **Only managed Delta tables are managed.** Views, external tables, streaming tables and materialized views are not
    ucat's: `pull` skips them silently and `drop` refuses them. If a YAML table has the name of one of them, `plan`,
    `apply` and `validate -t` stop with an error before any SQL runs, for example
-   `table "silver.orders": exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`.
+   `table "silver.orders": exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only. Rename or remove the table file`.
    **Managed Iceberg tables are not supported and ucat does not tell them from Delta tables.** Unity Catalog reports a
    managed Iceberg table (`CREATE TABLE ... USING ICEBERG`) as `table_type: MANAGED`, `data_source_format: DELTA`, the
    same as a Delta table, so ucat treats it as a Delta table: `pull` writes a file for it, and `plan`, `apply`,
@@ -36,7 +36,8 @@ ucat manages **managed tables** of Unity Catalog:
    ([column mapping](https://docs.databricks.com/aws/en/delta/delta-column-mapping)). ucat expects
    `delta.columnMapping.mode: name` and does not turn it on itself, because enabling it upgrades the table protocol and
    older readers can no longer read the table.
-9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.** See
+9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.**
+   A new column goes where `new_column_position` says (see [Project layout](project-layout.md)). See
    [Gotchas](concepts.md#gotchas).
 10. **`apply` is sequential.** One statement at a time. See [CI/CD](ci-cd.md#large-projects) for large projects.
 11. **Names.** Unity Catalog allows names of up to 255 characters, without periods, spaces, slashes or control

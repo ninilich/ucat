@@ -25,9 +25,15 @@ A second YAML document in a file (after `---`) is ignored, with a warning.
 ```yaml
 project: my-platform
 tables_dir: tables          # where the table files are; relative to the project root; default "tables"
+new_column_position: end    # where a new column of an existing table goes: end (default) or declared
+pull_tblproperties:         # keys or masks (trailing *) that pull writes; used by pull only
+  - owner
+  - quality.*
 workspace:
   warehouse_id: abc123      # default SQL warehouse; a target can override it
 ```
+
+Without `new_column_position` a new column is added at the end of the table, as before. Any other value is an error: `new_column_position must be "end" or "declared" (got "x")`, with the line in `ucat.yml`. ucat 1.0.x and 1.1.x reject a `ucat.yml` that has this key (unknown key).
 
 `tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables. `pull` writes its
 files under `tables_dir`, so with `..` it can write outside the project root.
@@ -36,8 +42,18 @@ files under `tables_dir`, so with `..` it can write outside the project root.
 |---|---|---|
 | `project` | no | Name of the project, for people |
 | `tables_dir` | no | Where the table files are; default `tables` |
+| `new_column_position` | no | Where a new column of an existing table goes: `end` (default) or `declared`, after the column written before it in the table file (`FIRST` if it is the first one). See [Concepts](concepts.md#gotchas) |
+| `pull_tblproperties` | no | List of tblproperties keys or masks (a trailing `*`) that `pull` writes to the table files when `--tblproperties` is not given |
 | `workspace.host` | no | Workspace URL; a target can override it |
 | `workspace.warehouse_id` | no | Default SQL warehouse; a target can override it |
+
+`pull_tblproperties` has no effect on `plan` and `apply`. The flag `--tblproperties` replaces the list for one run
+(`--tblproperties none` writes nothing). These are errors in the list, reported with the line of the entry: an empty
+entry, an entry with surrounding spaces, a duplicate, a comma in an entry (write each key as its own entry), a lone
+`*`, a `*` anywhere but the end of an entry, `all` (it stays a flag value) and `none`. Every command that reads the
+project (`validate`, `plan`, `apply`, `pull`) loads `ucat.yml`, so a bad list fails all of them. A property that `pull`
+has written is declared in the table file, so `plan` and `apply` manage it like any other. ucat 1.0.x and 1.1.x reject
+a `ucat.yml` that has this key (unknown key), so upgrade everyone who uses the project together. The same holds for `new_column_position`.
 
 An empty `ucat.yml` is valid.
 

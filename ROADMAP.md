@@ -3,13 +3,18 @@
 A plan, not a promise. Priorities follow what users report: open an issue (or add a +1 to an existing one) to say what
 matters to you. In 1.x only optional YAML keys and JSON fields are added; changes that break existing files wait for v2.
 
-## v1.0
+## Now (v1)
 
 Managed tables of Unity Catalog. See [Limitations](docs/limitations.md) for exactly what is in and out.
 
-## v1.x
+## Next in 1.x
 
-- A new column is added where it stands in the YAML, not at the end of the table
+Preparation for v2 and for large projects. Both are optional and add no change to existing files.
+
+- Plan and apply only the tables whose files changed (for example the files of a pull request), so a run does not
+  read every table of a large project. Planned as a list of files passed to `plan` and `apply`; the exact form is not
+  decided yet.
+- Parallel `apply`: several statements at once, with a limit you set, for large projects.
 
 ## v2
 
@@ -27,7 +32,6 @@ The scope of v2 may change. Not in order of priority.
 **Fewer surprises, less waiting**
 - Comments: choose whether a missing comment keeps or removes the comment that exists in Unity Catalog
 - Wider column type changes (type widening), for example `INT` to `BIGINT`
-- Faster `apply` for large projects: several statements at once
 
 ## Ideas
 

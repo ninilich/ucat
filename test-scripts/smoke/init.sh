@@ -40,6 +40,7 @@ expect_file_has "E5 dev,prod" targets/dev.yml 'w1'
 expect_file_has "E5 dev,prod" targets/prod.yml 'https://h2'
 expect_file_has "E5 dev,prod" targets/prod.yml 'w2'
 expect_file_has "E5 dev,prod" ucat.yml 'proj'
+expect_file_has "v120 init" ucat.yml 'new_column_position: declared'
 expect_out "E5 dev,prod" 'ucat pull -t dev'
 
 summary

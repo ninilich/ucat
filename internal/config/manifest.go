@@ -45,6 +45,9 @@ type Table struct {
 
 	// SourceFile is the relative path from project root, set by loader for diagnostics.
 	SourceFile string `yaml:"-"`
+
+	// NewColumnPosition is ProjectConfig.NewColumnPosition, copied here by the loader.
+	NewColumnPosition string `yaml:"-"`
 }
 
 // SchemaConfig is the per-schema block inside a catalog config file.
@@ -69,9 +72,15 @@ type WorkspaceConfig struct {
 
 // ProjectConfig is loaded from ucat.yml.
 type ProjectConfig struct {
-	Project   string          `yaml:"project,omitempty"`
-	TablesDir string          `yaml:"tables_dir,omitempty"` // default: "tables"
-	Workspace WorkspaceConfig `yaml:"workspace,omitempty"`
+	Project   string `yaml:"project,omitempty"`
+	TablesDir string `yaml:"tables_dir,omitempty"` // default: "tables"
+	// NewColumnPosition says where a new column of an existing table goes: NewColumnEnd (default,
+	// also when empty) or NewColumnDeclared (after the column declared before it in the table file).
+	NewColumnPosition string          `yaml:"new_column_position,omitempty"`
+	Workspace         WorkspaceConfig `yaml:"workspace,omitempty"`
+	// PullTblProperties are the tblproperties keys or masks (trailing *) that "ucat pull" writes
+	// when --tblproperties is not given. Used by pull only. "all" and "none" are not allowed here.
+	PullTblProperties []string `yaml:"pull_tblproperties,omitempty"`
 }
 
 // TargetConfig is loaded from targets/<name>.yml.

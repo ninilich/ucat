@@ -106,7 +106,7 @@ func TestDiff_typeChange_errorText(t *testing.T) {
 // With rename_from the type check applies to the renamed column too; the label carries the new table name.
 func TestDiff_typeChange_afterColumnRename(t *testing.T) {
 	desired := makeTable(litOrders, litSilver)
-	desired.SourceFile = "tables/silver/orders.yml"
+	desired.SourceFile = litOrdersFile
 	desired.Columns = []config.Column{{Name: litAmount, Type: typBIGINT, RenameFrom: litSum}}
 	live := makeTable(litOrders, litSilver)
 	live.Columns = []config.Column{{Name: litSum, Type: typINT}}

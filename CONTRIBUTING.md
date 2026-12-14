@@ -59,6 +59,8 @@ When you add a test:
 - Do not use `//nolint`. Fix the cause or discuss it in the pull request.
 - Golden files (`testdata/*.golden`) are changed only on purpose; explain the diff in the pull request.
 - Keep messages, comments and docs in English.
+- A change that users will notice (a new key, flag or command, a changed behaviour) gets a short line in
+  [CHANGELOG.md](CHANGELOG.md) under the newest version. Product features only, not every fix.
 - Compatibility: in 1.x only optional YAML keys and JSON fields are added; the existing ones do not change meaning.
   See [Project layout](docs/project-layout.md#compatibility).
 

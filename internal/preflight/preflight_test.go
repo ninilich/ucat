@@ -304,6 +304,20 @@ func TestDropColumn_LookaheadOtherValue_FallsBackToLive(t *testing.T) {
 	assert.Empty(t, runDefault(plan, newMockWithProps(map[string]string{propColumnMapping: litName})))
 }
 
+// null for delta.columnMapping.mode in the same plan: the live value must not satisfy the check.
+func TestDropColumn_LookaheadUnset_Errors(t *testing.T) {
+	plan := []change.Change{
+		&change.UnsetTBLPropertiesChange{Base: change.Base{Table: testTablePath}, Keys: []string{propColumnMapping}},
+		dropChange(),
+	}
+	errs := runDefault(plan, newMockWithProps(map[string]string{propColumnMapping: litName}))
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], "sets it to null")
+	other := change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOther}
+	plan[0] = &change.UnsetTBLPropertiesChange{Base: change.Base{Table: other}, Keys: []string{propColumnMapping}}
+	assert.Empty(t, runDefault(plan, newMockWithProps(map[string]string{propColumnMapping: litName})))
+}
+
 func TestDropColumn_LookaheadOtherTable_FallsBackToLive(t *testing.T) {
 	other := change.TablePath{Catalog: litProd, Schema: litSilver, Name: "other"}
 	plan := []change.Change{

@@ -15,9 +15,9 @@ import (
 var foreignCases = []struct {
 	name, tableType, format, want string
 }{
-	{"view", "VIEW", "", `table "silver.orders": exists in Unity Catalog as a VIEW; ucat v1 manages managed Delta tables only`},
-	{"external", "EXTERNAL", "DELTA", `table "silver.orders": exists in Unity Catalog as an EXTERNAL; ucat v1 manages managed Delta tables only`},
-	{"iceberg", "MANAGED", "ICEBERG", `table "silver.orders": exists in Unity Catalog as a managed ICEBERG table; ucat v1 manages managed Delta tables only`},
+	{"view", "VIEW", "", `table "silver.orders": exists in Unity Catalog as a VIEW; ucat manages managed Delta tables only`},
+	{"external", "EXTERNAL", "DELTA", `table "silver.orders": exists in Unity Catalog as an EXTERNAL; ucat manages managed Delta tables only`},
+	{"iceberg", "MANAGED", "ICEBERG", `table "silver.orders": exists in Unity Catalog as a managed ICEBERG table; ucat manages managed Delta tables only`},
 }
 
 func foreignFixture(tableType, format string) *backendtest.MockUCBackend {
@@ -53,7 +53,7 @@ func TestApply_ForeignTable_FailsBeforeAnyDDL(t *testing.T) {
 
 	_, stderr, err := executeCmdSplit("apply", "-t", litDev, "--auto-approve")
 	require.Error(t, err)
-	assert.Contains(t, stderr, "ucat v1 manages managed Delta tables only")
+	assert.Contains(t, stderr, "ucat manages managed Delta tables only")
 	assert.Empty(t, mock.RecordedCalls())
 }
 
@@ -63,7 +63,7 @@ func TestValidateLive_ForeignTable_Fails(t *testing.T) {
 
 	_, stderr, err := executeCmdSplit("validate", "-t", litDev)
 	require.Error(t, err)
-	assert.Contains(t, stderr, "exists in Unity Catalog as a managed ICEBERG table; ucat v1 manages managed Delta tables only")
+	assert.Contains(t, stderr, "exists in Unity Catalog as a managed ICEBERG table; ucat manages managed Delta tables only")
 }
 
 func TestPlan_ForeignTableNotInYAML_IsIgnored(t *testing.T) {
@@ -98,7 +98,7 @@ func TestPull_SkipsIcebergWithWarning_ViewsAndExternalSilently(t *testing.T) {
 	stdout, stderr, err := executeCmdSplit("pull", "-t", litDev)
 	require.NoError(t, err)
 	assert.Equal(t, 0, codeOf(err))
-	assert.Equal(t, "warning: skipped silver.ice: it is an ICEBERG table; ucat v1 manages Delta tables only\n", stderr)
+	assert.Equal(t, "warning: skipped silver.ice: it is an ICEBERG table; ucat manages Delta tables only\n", stderr)
 	assert.Contains(t, stdout, "tables/silver/orders.yml")
 
 	entries, readErr := os.ReadDir(filepath.Join(tmpDir, "tables", "silver"))

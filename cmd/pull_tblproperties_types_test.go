@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,18 +258,30 @@ func TestValidate_StillRejectsLengthAndUnsupportedTypes(t *testing.T) {
 
 // --- tblproperties ---
 
+const (
+	litCustomTeam2       = "custom.team2"
+	litDeltaLastCommitTS = "delta.lastCommitTimestamp"
+	litDeltaRowTracking  = "delta.feature.rowTracking"
+	litNothingMask       = "nothing.*"
+	litCustomMask        = "custom.*"
+	litDeltaMask         = "delta.*"
+	litWarning           = "warning"
+	litNoMatch           = "matched no property"
+	litPullTblprops      = "pull_tblproperties"
+)
+
 func pullPropsFixture() []*backend.LiveTable {
 	return []*backend.LiveTable{pullLive("orders",
 		[]config.Column{{Name: "id", Type: typBIGINT}},
 		map[string]*string{
 			litCustomTeam:                strPtr("data"),
-			"custom.team2":               strPtr("x"),
+			litCustomTeam2:               strPtr("x"),
 			litCustomNote:                strPtr("hello"),
 			propChangeDataFeed:           strPtr("true"),
 			litDeltaMinReaderVersion:     strPtr("1"),
-			"delta.lastCommitTimestamp":  strPtr("123"),
+			litDeltaLastCommitTS:         strPtr("123"),
 			litIoUnitycatalogTableID:     strPtr("abc"),
-			"delta.feature.rowTracking":  strPtr("supported"),
+			litDeltaRowTracking:          strPtr("supported"),
 			litDatabricksInternalSecret:  strPtr("s"),
 			litDatabricksInternalAnother: strPtr("s2"),
 		})}
@@ -275,7 +289,14 @@ func pullPropsFixture() []*backend.LiveTable {
 
 func pullWithProps(t *testing.T, extra ...string) (props map[string]*string, body, stderr string) {
 	t.Helper()
+	return pullWithList(t, nil, extra...)
+}
+
+// pullWithList is pullWithProps in a project whose ucat.yml has pull_tblproperties: list.
+func pullWithList(t *testing.T, list []string, extra ...string) (props map[string]*string, body, stderr string) {
+	t.Helper()
 	dir := setupTestProject(t)
+	withPullList(t, dir, list...)
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(pullDevSilver, pullPropsFixture())
 	useBackend(t, mock)
@@ -283,6 +304,19 @@ func pullWithProps(t *testing.T, extra ...string) (props map[string]*string, bod
 	_, stderr, err := executeCmdSplit(append([]string{cmdPull, "-t", litDev}, extra...)...)
 	require.NoError(t, err, stderr)
 	return pullLoadTables(t, dir)["orders"].TblProperties, pullReadTable(t, dir, "orders"), stderr
+}
+
+// withPullList sets pull_tblproperties in ucat.yml (no masks = the key is left out).
+func withPullList(t *testing.T, dir string, masks ...string) {
+	t.Helper()
+	if len(masks) == 0 {
+		return
+	}
+	body := defaultProjectYAML + "pull_tblproperties:\n"
+	for _, m := range masks {
+		body += "  - " + m + "\n"
+	}
+	writeFile(t, filepath.Join(dir, "ucat.yml"), body)
 }
 
 func pullKeys(m map[string]*string) []string {
@@ -297,7 +331,7 @@ func TestPull_TblProps_DefaultNone(t *testing.T) {
 	props, body, stderr := pullWithProps(t)
 	assert.Empty(t, props)
 	assert.NotContains(t, body, "tblproperties")
-	assert.NotContains(t, body, "custom.team")
+	assert.NotContains(t, body, litCustomTeam)
 	assert.NotContains(t, body, "delta.")
 	assert.NotContains(t, stderr, "tblproperties")
 }
@@ -309,17 +343,17 @@ func TestPull_TblProps_Masks(t *testing.T) {
 		want []string
 	}{
 		{"prefix and exact with spaces", "custom.*, delta.enableChangeDataFeed",
-			[]string{litCustomTeam, "custom.team2", "custom.note", "delta.enableChangeDataFeed"}},
+			[]string{litCustomTeam, litCustomTeam2, litCustomNote, "delta.enableChangeDataFeed"}},
 		{"spaces around every mask", "  custom.note  ,  delta.minReaderVersion ",
-			[]string{"custom.note", "delta.minReaderVersion"}},
-		{"exact key is not a prefix", litCustomTeam, []string{"custom.team"}},
+			[]string{litCustomNote, "delta.minReaderVersion"}},
+		{"exact key is not a prefix", litCustomTeam, []string{litCustomTeam}},
 		{"wide prefix", "databricks.internal.*", []string{"databricks.internal.secret", "databricks.internal.another"}},
-		{"no match is not an error", "nothing.*", nil},
+		{"no match is not an error", litNothingMask, nil},
 		{"exact no match", "custom.tea", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			props, body, stderr := pullWithProps(t, "--tblproperties", tc.mask)
+			props, body, stderr := pullWithProps(t, flagTblproperties, tc.mask)
 			assert.ElementsMatch(t, tc.want, pullKeys(props))
 			if tc.want == nil {
 				assert.NotContains(t, body, "tblproperties")
@@ -330,25 +364,25 @@ func TestPull_TblProps_Masks(t *testing.T) {
 }
 
 func TestPull_TblProps_ExactDoesNotTakeLongerKey(t *testing.T) {
-	props, _, _ := pullWithProps(t, "--tblproperties", "custom.team")
-	assert.Contains(t, props, "custom.team")
-	assert.NotContains(t, props, "custom.team2")
+	props, _, _ := pullWithProps(t, flagTblproperties, litCustomTeam)
+	assert.Contains(t, props, litCustomTeam)
+	assert.NotContains(t, props, litCustomTeam2)
 }
 
 func TestPull_TblProps_SystemKeysExcludedByMask(t *testing.T) {
-	props, body, _ := pullWithProps(t, "--tblproperties", "custom.*, delta.enableChangeDataFeed")
-	for _, k := range []string{"delta.minReaderVersion", "delta.lastCommitTimestamp", "io.unitycatalog.tableId",
-		"delta.feature.rowTracking", "databricks.internal.secret", "databricks.internal.another"} {
+	props, body, _ := pullWithProps(t, flagTblproperties, "custom.*, delta.enableChangeDataFeed")
+	for _, k := range []string{"delta.minReaderVersion", litDeltaLastCommitTS, "io.unitycatalog.tableId",
+		litDeltaRowTracking, "databricks.internal.secret", "databricks.internal.another"} {
 		assert.NotContains(t, props, k)
 		assert.NotContains(t, body, k)
 	}
-	require.Contains(t, props, "custom.team")
-	assert.Equal(t, "data", *props["custom.team"])
+	require.Contains(t, props, litCustomTeam)
+	assert.Equal(t, "data", *props[litCustomTeam])
 	assert.Equal(t, "true", *props["delta.enableChangeDataFeed"])
 }
 
 func TestPull_TblProps_AllWithWarning(t *testing.T) {
-	props, _, stderr := pullWithProps(t, "--tblproperties", "all")
+	props, _, stderr := pullWithProps(t, flagTblproperties, litAll)
 	assert.Len(t, props, len(pullPropsFixture()[0].Properties))
 	assert.Contains(t, props, "io.unitycatalog.tableId")
 	assert.Contains(t, props, "delta.minReaderVersion")
@@ -356,17 +390,17 @@ func TestPull_TblProps_AllWithWarning(t *testing.T) {
 }
 
 func TestPull_TblProps_ParseErrorsBeforeBackend(t *testing.T) {
-	for _, mask := range []string{"a,,b", "*", "a*b", "all,custom.*", "custom.*,all"} {
+	for _, mask := range []string{"a,,b", "*", "a*b", "all,custom.*", "custom.*,all", "none,custom.*", "custom.*,none"} {
 		t.Run(mask, func(t *testing.T) {
 			dir := setupTestProject(t)
 			mock := &backendtest.MockUCBackend{}
 			mock.SetFixture(pullDevSilver, pullPropsFixture())
 			spy := useSpy(t, newSpy(mock))
 
-			stdout, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", mask)
+			stdout, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, mask)
 			require.Error(t, err)
 			assert.NotEqual(t, 0, codeOf(err))
-			assert.Contains(t, stdout+stderr+err.Error(), "--tblproperties")
+			assert.Contains(t, stdout+stderr+err.Error(), flagTblproperties)
 			assert.Zero(t, spy.factoryCalls, "must fail before touching the backend")
 			assert.NoFileExists(t, pullTableFile(dir, "orders"))
 		})
@@ -380,7 +414,7 @@ func TestPull_TblProps_PlanAfterFilteredPullNoChanges(t *testing.T) {
 	mock.SetFixture(pullDevSilver, pullPropsFixture())
 	useBackend(t, mock)
 
-	_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, litCustomMask)
 	require.NoError(t, err, stderr)
 
 	out, errOut, err := executeCmdSplit("plan", "-t", "dev")
@@ -412,15 +446,15 @@ func TestPull_TblProps_ManualEditStillDiffed(t *testing.T) {
 	mock.SetFixture(pullDevSilver, pullPropsFixture())
 	useBackend(t, mock)
 
-	_, _, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*")
+	_, _, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, litCustomMask)
 	require.NoError(t, err)
 
 	var doc map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(pullReadTable(t, dir, "orders")), &doc))
 	props, ok := doc["tblproperties"].(map[string]any)
 	require.True(t, ok, doc)
-	require.Contains(t, props, "custom.team")
-	props["custom.team"] = "other"
+	require.Contains(t, props, litCustomTeam)
+	props[litCustomTeam] = "other"
 	edited, err := yaml.Marshal(doc)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(pullTableFile(dir, "orders"), edited, 0644))
@@ -530,15 +564,109 @@ func TestPull_Types_SameTableTwoSchemasDistinctWarnings(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dir, "tables", "gold", "t.yml"))
 }
 
-// --- tblproperties: empty value, broad masks, "matched no property" ---
+// --- tblproperties: empty value, broad masks, litNoMatch ---
 
 func TestPull_TblProps_EmptyValueIsAbsentFlag(t *testing.T) {
 	_, bodyDefault, errDefault := pullWithProps(t)
-	props, body, stderr := pullWithProps(t, "--tblproperties", "")
+	props, body, stderr := pullWithProps(t, flagTblproperties, "")
 	assert.Empty(t, props)
 	assert.Equal(t, bodyDefault, body)
 	assert.Equal(t, errDefault, stderr)
-	assert.NotContains(t, stderr, "--tblproperties")
+	assert.NotContains(t, stderr, flagTblproperties)
+
+	// with a list in ucat.yml an empty flag value is the same as no flag: the list is applied
+	propsList, bodyList, errList := pullWithList(t, []string{litCustomMask})
+	propsEmpty, bodyEmpty, errEmpty := pullWithList(t, []string{litCustomMask}, flagTblproperties, "")
+	assert.NotEmpty(t, propsList)
+	assert.Equal(t, propsList, propsEmpty)
+	assert.Equal(t, bodyList, bodyEmpty)
+	assert.Equal(t, errList, errEmpty)
+}
+
+func TestPull_TblProps_ProjectList(t *testing.T) {
+	custom := []string{litCustomTeam, litCustomTeam2, litCustomNote}
+	cases := []struct {
+		name      string
+		list      []string
+		flag      []string
+		wantKeys  []string
+		inStderr  []string
+		notStderr []string
+	}{
+		{"list only", []string{litCustomMask}, nil, custom, nil, []string{litWarning}},
+		{"flag replaces the list", []string{litCustomMask}, []string{flagTblproperties, litCustomNote}, []string{litCustomNote}, nil, []string{litNoMatch}},
+		{"flag replaces a broad list, its warnings go too", []string{litDeltaMask, litNothingMask}, []string{flagTblproperties, litCustomNote}, []string{litCustomNote}, nil, []string{litPullTblprops, "can select system properties", litNoMatch}},
+		{"flag replaces, not merges: keys of the list are not written", []string{litCustomTeam}, []string{flagTblproperties, litCustomTeam2}, []string{litCustomTeam2}, nil, nil},
+		{"flag all replaces the list, the list is ignored", []string{litCustomTeam}, []string{flagTblproperties, litAll}, slices.Sorted(maps.Keys(pullPropsFixture()[0].Properties)), nil, []string{litPullTblprops}},
+		{"flag with spaces around none turns the list off", []string{litCustomMask}, []string{flagTblproperties, " none "}, nil, nil, []string{litWarning}},
+		{"none turns the list off", []string{litCustomMask}, []string{flagTblproperties, "none"}, nil, nil, []string{litWarning}},
+		{"none suppresses the broad-mask and unmatched warnings of the list", []string{litDeltaMask, "d*", litNothingMask}, []string{flagTblproperties, "none"}, nil, nil,
+			[]string{litWarning, litPullTblprops, "can select system properties", litNoMatch}},
+		{"broad mask names the list", []string{litDeltaMask}, nil, []string{litDeltaLastCommitTS, litDeltaRowTracking, litDeltaMinReaderVersion, propChangeDataFeed},
+			[]string{`warning: pull_tblproperties mask "delta.*" can select system properties`}, []string{flagTblproperties}},
+		{"unmatched mask names the list", []string{litCustomNote, litNothingMask}, nil, []string{litCustomNote},
+			[]string{`warning: pull_tblproperties mask "nothing.*" matched no property`}, []string{flagTblproperties}},
+		{"system key never reaches the filter", []string{litCustomNote, "clusterByAuto"}, nil, []string{litCustomNote},
+			[]string{`pull_tblproperties mask "clusterByAuto" matched no property`}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			props, _, stderr := pullWithList(t, tc.list, tc.flag...)
+			assert.ElementsMatch(t, tc.wantKeys, pullKeys(props))
+			for _, w := range tc.inStderr {
+				assert.Contains(t, stderr, w)
+			}
+			for _, w := range tc.notStderr {
+				assert.NotContains(t, stderr, w)
+			}
+		})
+	}
+
+	t.Run("force keeps a listed property and drops an unlisted one", func(t *testing.T) {
+		dir := setupTestProject(t)
+		withPullList(t, dir, litCustomNote)
+		writeFile(t, pullTableFile(dir, "orders"), "name: orders\nschema: silver\ncolumns:\n  - name: id\n    type: BIGINT\ntblproperties:\n  custom.note: old\n  custom.team: old\n")
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(pullDevSilver, pullPropsFixture())
+		useBackend(t, mock)
+
+		_, stderr, err := executeCmdSplit(cmdPull, "-t", litDev, "--force")
+		require.NoError(t, err, stderr)
+		props := pullLoadTables(t, dir)["orders"].TblProperties
+		assert.Equal(t, []string{litCustomNote}, pullKeys(props))
+		assert.Equal(t, "hello", *props[litCustomNote])
+	})
+
+	t.Run("a list does not change plan: unlisted properties in a table file are diffed as without it", func(t *testing.T) {
+		plan := func(list []string) string {
+			dir := setupTestProject(t)
+			withPullList(t, dir, list...)
+			writeFile(t, pullTableFile(dir, "orders"), "name: orders\nschema: silver\ncolumns:\n  - name: id\n    type: BIGINT\ntblproperties:\n  custom.team: other\n  custom.note: hello\n")
+			mock := &backendtest.MockUCBackend{}
+			mock.SetFixture(pullDevSilver, pullPropsFixture())
+			useBackend(t, mock)
+			out, errOut, err := executeCmdSplit("plan", "-t", litDev)
+			require.NoError(t, err, out+errOut)
+			return out + errOut
+		}
+		without := plan(nil)
+		assert.Contains(t, without, "set 1 tblproperties", "the fixture is expected to differ in custom.team")
+		assert.Equal(t, without, plan([]string{litCustomNote}), "custom.team is not listed but still diffed")
+		assert.Equal(t, without, plan([]string{litNothingMask}))
+	})
+
+	t.Run("a bad list fails pull, plan and validate with its line and no backend call", func(t *testing.T) {
+		dir := setupTestProject(t)
+		writeFile(t, filepath.Join(dir, "ucat.yml"), defaultProjectYAML+"pull_tblproperties:\n  - all\n")
+		spy := useSpy(t, newSpy(&backendtest.MockUCBackend{}))
+		for _, args := range [][]string{{cmdPull, "-t", litDev}, {cmdPlan, "-t", litDev}, {"validate"}, {cmdApply, "-t", litDev}} {
+			stdout, stderr, err := executeCmdSplit(args...)
+			require.Error(t, err, args)
+			assert.Contains(t, stdout+stderr+err.Error(), "ucat.yml:4", args)
+			assert.Contains(t, stdout+stderr+err.Error(), `"all" is only allowed as the --tblproperties flag`, args)
+		}
+		assert.Zero(t, spy.factoryCalls)
+	})
 }
 
 func TestPull_TblProps_BroadMaskWarning(t *testing.T) {
@@ -546,14 +674,14 @@ func TestPull_TblProps_BroadMaskWarning(t *testing.T) {
 		mask string
 		warn bool
 	}{
-		{"delta.*", true}, {"delta*", true}, {"d*", true}, {"databricks.*", true},
+		{litDeltaMask, true}, {"delta*", true}, {"d*", true}, {"databricks.*", true},
 		{"io.*", true}, {"io.unitycatalog.*", true}, {"i*", true},
-		{"delta.feature.*", false}, {"delta.autoOptimize.*", false}, {"custom.*", false},
-		{"delta.enableChangeDataFeed", false}, {"custom.team", false}, {"io.unitycatalog.tableId", false},
+		{"delta.feature.*", false}, {"delta.autoOptimize.*", false}, {litCustomMask, false},
+		{"delta.enableChangeDataFeed", false}, {litCustomTeam, false}, {"io.unitycatalog.tableId", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.mask, func(t *testing.T) {
-			_, _, stderr := pullWithProps(t, "--tblproperties", tc.mask)
+			_, _, stderr := pullWithProps(t, flagTblproperties, tc.mask)
 			w := fmt.Sprintf(`warning: --tblproperties mask "%s" can select system properties`, tc.mask)
 			if tc.warn {
 				assert.Equal(t, 1, strings.Count(stderr, w), stderr)
@@ -565,14 +693,14 @@ func TestPull_TblProps_BroadMaskWarning(t *testing.T) {
 }
 
 func TestPull_TblProps_AllOnlyAllWarning(t *testing.T) {
-	_, _, stderr := pullWithProps(t, "--tblproperties", "all")
+	_, _, stderr := pullWithProps(t, flagTblproperties, litAll)
 	assert.Equal(t, 1, strings.Count(stderr, "warning: --tblproperties all"), stderr)
 	assert.NotContains(t, stderr, "can select system properties")
-	assert.NotContains(t, stderr, "matched no property")
+	assert.NotContains(t, stderr, litNoMatch)
 }
 
 func TestPull_TblProps_BroadMaskWarningsInMaskOrderOncePerMask(t *testing.T) {
-	_, _, stderr := pullWithProps(t, "--tblproperties", "io.*, delta.*, io.*, custom.*, delta.*")
+	_, _, stderr := pullWithProps(t, flagTblproperties, "io.*, delta.*, io.*, custom.*, delta.*")
 	assert.Equal(t, 1, strings.Count(stderr, `mask "io.*" can select`), stderr)
 	assert.Equal(t, 1, strings.Count(stderr, `mask "delta.*" can select`), stderr)
 	assert.Less(t, strings.Index(stderr, `mask "io.*"`), strings.Index(stderr, `mask "delta.*"`), stderr)
@@ -582,28 +710,28 @@ func TestPull_TblProps_MatchedNoProperty(t *testing.T) {
 	noMatch := func(m string) string { return fmt.Sprintf(`warning: --tblproperties mask "%s" matched no property`, m) }
 
 	t.Run("one warning per unmatched mask in mask order, matched mask silent", func(t *testing.T) {
-		_, _, stderr := pullWithProps(t, "--tblproperties", "zzz, custom.*, nothing.*, custom.team")
+		_, _, stderr := pullWithProps(t, flagTblproperties, "zzz, custom.*, nothing.*, custom.team")
 		assert.Equal(t, 1, strings.Count(stderr, noMatch("zzz")), stderr)
-		assert.Equal(t, 1, strings.Count(stderr, noMatch("nothing.*")), stderr)
-		assert.NotContains(t, stderr, noMatch("custom.*"))
-		assert.NotContains(t, stderr, noMatch("custom.team"))
-		assert.Less(t, strings.Index(stderr, noMatch("zzz")), strings.Index(stderr, noMatch("nothing.*")), stderr)
+		assert.Equal(t, 1, strings.Count(stderr, noMatch(litNothingMask)), stderr)
+		assert.NotContains(t, stderr, noMatch(litCustomMask))
+		assert.NotContains(t, stderr, noMatch(litCustomTeam))
+		assert.Less(t, strings.Index(stderr, noMatch("zzz")), strings.Index(stderr, noMatch(litNothingMask)), stderr)
 	})
 	t.Run("exact mask does not match a longer key", func(t *testing.T) {
-		_, _, stderr := pullWithProps(t, "--tblproperties", "custom.tea")
+		_, _, stderr := pullWithProps(t, flagTblproperties, "custom.tea")
 		assert.Contains(t, stderr, noMatch("custom.tea"))
 	})
 	t.Run("duplicate masks collapse", func(t *testing.T) {
-		_, _, stderr := pullWithProps(t, "--tblproperties", "nothing.*, nothing.*")
-		assert.Equal(t, 1, strings.Count(stderr, noMatch("nothing.*")), stderr)
+		_, _, stderr := pullWithProps(t, flagTblproperties, "nothing.*, nothing.*")
+		assert.Equal(t, 1, strings.Count(stderr, noMatch(litNothingMask)), stderr)
 	})
 	t.Run("all never reports no match", func(t *testing.T) {
-		_, _, stderr := pullWithProps(t, "--tblproperties", "all")
-		assert.NotContains(t, stderr, "matched no property")
+		_, _, stderr := pullWithProps(t, flagTblproperties, litAll)
+		assert.NotContains(t, stderr, litNoMatch)
 	})
 	t.Run("no flag no warning", func(t *testing.T) {
 		_, _, stderr := pullWithProps(t)
-		assert.NotContains(t, stderr, "matched no property")
+		assert.NotContains(t, stderr, litNoMatch)
 	})
 	t.Run("mask matched only in the second schema is silent, unmatched still warns once", func(t *testing.T) {
 		setupProjectWithCatalog(t,
@@ -619,9 +747,9 @@ func TestPull_TblProps_MatchedNoProperty(t *testing.T) {
 			[]*backend.LiveTable{mk("gold", map[string]string{"custom.k": "1"})})
 		useBackend(t, mock)
 
-		_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*,none.*")
+		_, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, "custom.*,none.*")
 		require.NoError(t, err, stderr)
-		assert.NotContains(t, stderr, noMatch("custom.*"))
+		assert.NotContains(t, stderr, noMatch(litCustomMask))
 		assert.Equal(t, 1, strings.Count(stderr, noMatch("none.*")), stderr)
 	})
 }
@@ -642,7 +770,7 @@ func TestPull_TblProps_MatchedNoProperty_SkippedTablesDoNotCount(t *testing.T) {
 		})
 		useBackend(t, mock)
 
-		_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*")
+		_, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, litCustomMask)
 		require.NoError(t, err, stderr)
 		assert.FileExists(t, pullTableFile(dir, "fresh"))
 		assert.Contains(t, stderr, noMatch)
@@ -658,7 +786,7 @@ func TestPull_TblProps_MatchedNoProperty_SkippedTablesDoNotCount(t *testing.T) {
 		})
 		useBackend(t, mock)
 
-		_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*")
+		_, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, litCustomMask)
 		require.NoError(t, err, stderr)
 		assert.FileExists(t, pullTableFile(dir, "fresh"))
 		assert.NoFileExists(t, pullTableFile(dir, "src"))
@@ -671,9 +799,9 @@ func TestPull_TblProps_MatchedNoProperty_SkippedTablesDoNotCount(t *testing.T) {
 		mock.SetFixture(pullDevSilver, []*backend.LiveTable{live("old", map[string]*string{"x": strPtr("1")})})
 		useBackend(t, mock)
 
-		_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "custom.*")
+		_, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, litCustomMask)
 		require.NoError(t, err, stderr)
-		assert.NotContains(t, stderr, "matched no property")
+		assert.NotContains(t, stderr, litNoMatch)
 	})
 }
 
@@ -685,7 +813,7 @@ func TestPull_TblProps_BrokenConfigNoMaskWarningsNoBackend(t *testing.T) {
 		"validate rejection": "name: t\nschema: silver\ncolumns:\n  - name: c\n    type: TIME\n",
 	}
 	for name, body := range broken {
-		for _, mask := range []string{"all", "delta.*"} {
+		for _, mask := range []string{litAll, litDeltaMask} {
 			t.Run(name+"/"+mask, func(t *testing.T) {
 				dir := setupTestProject(t)
 				writeFile(t, pullTableFile(dir, "t"), body)
@@ -693,13 +821,13 @@ func TestPull_TblProps_BrokenConfigNoMaskWarningsNoBackend(t *testing.T) {
 				mock.SetFixture(pullDevSilver, pullPropsFixture())
 				spy := useSpy(t, newSpy(mock))
 
-				stdout, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", mask)
+				stdout, stderr, err := executeCmdSplit("pull", "-t", "dev", flagTblproperties, mask)
 				require.Error(t, err, stdout+stderr)
 				assert.Zero(t, spy.factoryCalls, "backend must not be used on a broken config")
 				all := stdout + stderr
 				assert.NotContains(t, all, "warning: --tblproperties")
 				assert.NotContains(t, all, "can select system properties")
-				assert.NotContains(t, all, "matched no property")
+				assert.NotContains(t, all, litNoMatch)
 			})
 		}
 	}
@@ -716,8 +844,8 @@ func TestPull_TblProps_MaskWarningsBeforeBackendCall(t *testing.T) {
 		return mock, nil
 	})
 	var outBuf bytes.Buffer
-	require.NoError(t, runRootIn(&outBuf, &errBuf, []string{cmdPull, "-t", litDev, "--tblproperties", "delta.*,nothing.*"}))
+	require.NoError(t, runRootIn(&outBuf, &errBuf, []string{cmdPull, "-t", litDev, flagTblproperties, "delta.*,nothing.*"}))
 	assert.Contains(t, atBackend, `mask "delta.*" can select system properties`)
-	assert.NotContains(t, atBackend, "matched no property", "matched-no-property is reported at the end")
+	assert.NotContains(t, atBackend, litNoMatch, "matched-no-property is reported at the end")
 	assert.Contains(t, errBuf.String(), `mask "nothing.*" matched no property`)
 }

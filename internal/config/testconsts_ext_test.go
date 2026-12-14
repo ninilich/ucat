@@ -79,4 +79,7 @@ const (
 	typTIMESTAMP                  = "TIMESTAMP"
 	typTINYINT                    = "TINYINT"
 	typVARIANT                    = "VARIANT"
+	locYml2                       = "ucat.yml:2"
+	locYml3                       = "ucat.yml:3"
+	locYml4                       = "ucat.yml:4"
 )

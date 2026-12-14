@@ -32,18 +32,58 @@ func makeTable(name, schema string) config.Table {
 
 // --- 7.1 Column tests ---
 
+// A new column is added at the end unless new_column_position is "declared": then it goes after the
+// column written before it in the file (FIRST when it is the first). The order of existing columns is
+// never managed.
 func TestDiff_addColumn(t *testing.T) {
-	desired := makeTable("orders", "silver")
-	desired.Columns = []config.Column{{Name: litDiscount, Type: typDOUBLE}}
+	col := func(names ...string) []config.Column {
+		var cs []config.Column
+		for _, n := range names {
+			c := config.Column{Name: n, Type: typINT}
+			if n == "renamed" {
+				c.RenameFrom = litOld
+			}
+			cs = append(cs, c)
+		}
+		return cs
+	}
+	const (
+		end      = config.NewColumnEnd
+		declared = config.NewColumnDeclared
+		tbl      = "ALTER TABLE `prod`.`silver`.`orders` ADD COLUMN "
+	)
+	cases := []struct {
+		name, pos     string
+		desired, live []config.Column
+		want          []string // SQL of the changes, in order
+	}{
+		{"end, no position", "", []config.Column{{Name: litDiscount, Type: typDOUBLE}}, nil, []string{tbl + "`discount` DOUBLE"}},
+		{"end", end, col("id", "a"), col("id"), []string{tbl + "`a` INT"}},
+		{"declared, after the previous", declared, col("id", "a"), col("id"), []string{tbl + "`a` INT AFTER `id`"}},
+		{"declared, first", declared, col("a", "id"), col("id"), []string{tbl + "`a` INT FIRST"}},
+		{"declared, several in file order", declared, col("id", "a", "b"), col("id"), []string{tbl + "`a` INT AFTER `id`", tbl + "`b` INT AFTER `a`"}},
+		{"declared, existing order ignored", declared, col("c", "id"), col("id", "c"), nil},
+		{"declared, previous renamed in the same plan", declared, col("id", "renamed", "x"), col("id", "old"),
+			[]string{"ALTER TABLE `prod`.`silver`.`orders` RENAME COLUMN `old` TO `renamed`", tbl + "`x` INT AFTER `renamed`"}},
+		{"declared, case of the previous name", declared, col("ID", "a"), col("id"), []string{tbl + "`a` INT AFTER `ID`"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			desired := makeTable("orders", "silver")
+			desired.Columns = tc.desired
+			desired.NewColumnPosition = tc.pos
+			live := makeTable("orders", "silver")
+			live.Columns = tc.live
 
-	live := makeTable("orders", "silver")
-	live.Columns = []config.Column{}
-
-	changes, diags := differ.Diff(desired, backendtest.LiveOf(live))
-	require.False(t, diags.HasError())
-	require.Len(t, changes, 1)
-	assert.Equal(t, change.AddColumn, changes[0].Type())
-	assert.Equal(t, "ALTER TABLE `prod`.`silver`.`orders` ADD COLUMN `discount` DOUBLE", changes[0].SQL())
+			changes, diags := differ.Diff(desired, backendtest.LiveOf(live))
+			require.False(t, diags.HasError())
+			var got []string
+			for _, ch := range changes {
+				got = append(got, ch.SQL())
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 func TestDiff_addColumn_withComment(t *testing.T) {
@@ -285,6 +325,104 @@ func TestDiff_tblprops_removedFromYAML(t *testing.T) {
 
 	changes, _ := differ.Diff(desired, backendtest.LiveOf(live))
 	assert.Empty(t, changes)
+}
+
+// AbsentNullWarnings: one warning per table for tblproperties set to null that the live table already lacks.
+func TestAbsentNullWarnings(t *testing.T) {
+	const wantTail = " - already absent in this target; the line can be removed if no other target needs it"
+	nul := func(keys ...string) map[string]*string {
+		m := map[string]*string{}
+		for _, k := range keys {
+			m[k] = nil
+		}
+		return m
+	}
+	tbl := func(props map[string]*string, mod func(*config.Table)) config.Table {
+		d := makeTable("orders", "silver")
+		d.SourceFile = litOrdersFile
+		d.TblProperties = props
+		if mod != nil {
+			mod(&d)
+		}
+		return d
+	}
+	live := func(props map[string]string) *backend.LiveTable {
+		l := backendtest.Live(litProd, "silver", "orders")
+		l.Properties = props
+		return l
+	}
+	foreign := backendtest.Foreign(litProd, "silver", "orders", "VIEW", "")
+
+	tests := []struct {
+		name    string
+		desired []config.Table
+		live    []*backend.LiveTable
+		want    []string // summaries; location is always the source file
+	}{
+		{"one absent key", []config.Table{tbl(nul("a"), nil)}, []*backend.LiveTable{live(nil)},
+			[]string{`table "silver.orders": tblproperties a: null` + wantTail}},
+		{"keys sorted, one warning per table", []config.Table{tbl(nul("c", "a", "b"), nil)}, []*backend.LiveTable{live(nil)},
+			[]string{`table "silver.orders": tblproperties a, b, c: null` + wantTail}},
+		{"null key present live: normal UNSET, no warning", []config.Table{tbl(nul("a"), nil)}, []*backend.LiveTable{live(map[string]string{"a": "1"})}, nil},
+		{"only the absent keys are listed", []config.Table{tbl(nul("a", "b"), nil)}, []*backend.LiveTable{live(map[string]string{"a": "1"})},
+			[]string{`table "silver.orders": tblproperties b: null` + wantTail}},
+		{"non-null value is not a null", []config.Table{tbl(map[string]*string{"a": strPtr("1")}, nil)}, []*backend.LiveTable{live(nil)}, nil},
+		{"no tblproperties", []config.Table{tbl(nil, nil)}, []*backend.LiveTable{live(nil)}, nil},
+		{"table not live yet (create)", []config.Table{tbl(nul("a"), nil)}, nil, nil},
+		{"drop: true table", []config.Table{tbl(nul("a"), func(d *config.Table) { d.Drop = true })}, []*backend.LiveTable{live(nil)}, nil},
+		{"foreign object", []config.Table{tbl(nul("a"), nil)}, []*backend.LiveTable{foreign}, nil},
+		{"system keys only", []config.Table{tbl(nul(litClusterByAuto, "clusteringColumns", "clusteringColumnsIndexed"), nil)}, []*backend.LiveTable{live(nil)}, nil},
+		{"system keys skipped, other keys listed", []config.Table{tbl(nul(litClusterByAuto, "z"), nil)}, []*backend.LiveTable{live(nil)},
+			[]string{`table "silver.orders": tblproperties z: null` + wantTail}},
+		{"rename_from checked against the old name, absent",
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{live(nil)},
+			[]string{`table "silver.orders_v2": tblproperties a: null` + wantTail}},
+		{"rename_from checked against the old name, present",
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{live(map[string]string{"a": "1"})}, nil},
+		{"rename_from foreign",
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{foreign}, nil},
+		{"table without warning before one with",
+			[]config.Table{func() config.Table {
+				d := makeTable("items", "silver")
+				d.SourceFile = "tables/silver/items.yml"
+				return d
+			}(), tbl(nul("a"), nil)},
+			[]*backend.LiveTable{backendtest.Live(litProd, "silver", "items"), live(nil)},
+			[]string{`table "silver.orders": tblproperties a: null` + wantTail}},
+		{"two tables, one warning each",
+			[]config.Table{tbl(nul("a"), nil), func() config.Table {
+				d := makeTable("items", "silver")
+				d.SourceFile = "tables/silver/items.yml"
+				d.TblProperties = nul("b")
+				return d
+			}()},
+			[]*backend.LiveTable{live(nil), backendtest.Live(litProd, "silver", "items")},
+			[]string{`table "silver.orders": tblproperties a: null` + wantTail, `table "silver.items": tblproperties b: null` + wantTail}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			diags := differ.AbsentNullWarnings(tt.desired, tt.live)
+			require.Len(t, diags, len(tt.want))
+			bySummary := map[string]diag.Diagnostic{}
+			for _, d := range diags {
+				bySummary[d.Summary] = d
+			}
+			for _, w := range tt.want {
+				d, ok := bySummary[w]
+				require.True(t, ok, "missing warning %q in %v", w, diags)
+				assert.Equal(t, diag.Warning, d.Severity)
+				// the location is the source file of the table named in the summary
+				var wantFile string
+				for _, dt := range tt.desired {
+					if strings.Contains(w, `"silver.`+dt.Name+`"`) {
+						wantFile = dt.SourceFile
+					}
+				}
+				assert.Equal(t, wantFile, d.Location)
+			}
+			assert.False(t, diags.HasError())
+		})
+	}
 }
 
 func TestDiff_tblprops_systemKeyClusterByAuto(t *testing.T) {

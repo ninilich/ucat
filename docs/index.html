@@ -72,7 +72,7 @@
         </div>
 
         <ul class="trust" aria-label="Release status">
-          <li><a href="https://github.com/ninilich/ucat/releases/latest">v1.1 stable</a></li>
+          <li><a href="https://github.com/ninilich/ucat/releases/latest">v1.2 stable</a></li>
           <li><a href="https://github.com/ninilich/ucat/blob/main/LICENSE">Apache 2.0</a></li>
           <li><a href="https://github.com/ninilich/ucat/actions/workflows/ci.yml">CI on Linux, macOS and Windows</a></li>
           <li><a href="https://github.com/ninilich/ucat/releases/latest">Signed releases (cosign)</a></li>
@@ -128,7 +128,9 @@ Plan: 1 to add, 0 to change, 0 to destroy.</code></pre>
           <li>
             <h3>Change it later</h3>
             Edit the YAML: add a column, change the clustering, set a table property. Run <code>plan</code> and <code>apply</code> again; <span class="uc">u<span>cat</span></span> changes the table in place.
-            <pre><code>  - name: discount
+            <pre><code>  - name: id
+    type: BIGINT
+  - name: discount
     type: DECIMAL(5,2)
 clustering:
   columns: [customer_id]
@@ -137,7 +139,7 @@ tblproperties:
             <pre><code>$ ucat plan -t dev
   `main`.`silver`.`orders`
     ~ set 1 tblproperties
-    ~ add column "discount" DECIMAL(5,2)
+    ~ add column "discount" DECIMAL(5,2) after "id"
     ~ set clustering by (customer_id)
 
 Plan: 0 to add, 3 to change, 0 to destroy.</code></pre>
@@ -170,7 +172,7 @@ clustering:
             <pre><code>$ ucat plan -t dev
   `main`.`shop`.`orders`
     ~ set 1 tblproperties
-    ~ add column "discount" DECIMAL(5,2)
+    ~ add column "discount" DECIMAL(5,2) after "id"
     ~ set clustering by (customer_id)
 
 Plan: 0 to add, 3 to change, 0 to destroy.</code></pre>
@@ -198,7 +200,7 @@ Plan: 0 to add, 1 to change, 0 to destroy.</code></pre>
         <div class="grid covers">
           <div class="card"><h3>Yes</h3><ul>
             <li>Managed Delta tables in Unity Catalog</li>
-            <li>Create tables, add, change, rename and drop columns</li>
+            <li>Create tables, add, change, rename and drop columns; a new column can go where you write it</li>
             <li>Table and column comments, <code>NOT NULL</code>, table properties</li>
             <li>Liquid clustering; partitioning when a table is created</li>
             <li>Rename and drop a table</li>

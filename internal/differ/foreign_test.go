@@ -16,7 +16,7 @@ const (
 	litOrdersFile = "tables/silver/orders.yml"
 )
 
-const msgV1Only = "; ucat v1 manages managed Delta tables only"
+const msgManagedOnly = "; ucat manages managed Delta tables only. "
 
 // foreignKinds are the objects ucat must not touch, with the text the plan error gives for them.
 var foreignKinds = []struct {
@@ -44,7 +44,7 @@ func TestDiffSchema_foreignTable_isPlanningError(t *testing.T) {
 				assert.Empty(t, changes, "no DDL for an object ucat does not manage")
 				require.True(t, diags.HasError())
 				require.Len(t, diags, 1)
-				assert.Equal(t, `table "silver.orders": exists in Unity Catalog as `+k.what+msgV1Only, diags[0].Summary)
+				assert.Equal(t, `table "silver.orders": exists in Unity Catalog as `+k.what+msgManagedOnly+"Rename or remove the table file", diags[0].Summary)
 				assert.Equal(t, desired.SourceFile, diags[0].Location)
 			})
 		}
@@ -61,7 +61,7 @@ func TestDiffSchema_foreignTable_renameFromSource(t *testing.T) {
 			changes, diags := differ.DiffSchema([]config.Table{desired}, live)
 			assert.Empty(t, changes)
 			require.True(t, diags.HasError())
-			assert.Contains(t, diags[0].Summary, `table "silver.orders_v2": rename_from "orders" exists in Unity Catalog as `+k.what+msgV1Only)
+			assert.Contains(t, diags[0].Summary, `table "silver.orders_v2": rename_from "orders" exists in Unity Catalog as `+k.what+msgManagedOnly+"Fix or remove rename_from")
 		})
 	}
 }
@@ -78,7 +78,7 @@ func TestDiffSchema_foreignTable_renameTarget(t *testing.T) {
 	assert.Empty(t, changes)
 	require.True(t, diags.HasError())
 	last := diags[len(diags)-1] // after the "both exist" warning
-	assert.Equal(t, `table "silver.orders_v2": exists in Unity Catalog as a VIEW`+msgV1Only, last.Summary)
+	assert.Equal(t, `table "silver.orders_v2": exists in Unity Catalog as a VIEW`+msgManagedOnly+"Rename or remove the table file", last.Summary)
 }
 
 func TestDiffSchema_foreignTable_notInYAML_isIgnored(t *testing.T) {

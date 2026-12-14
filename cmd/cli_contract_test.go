@@ -513,7 +513,7 @@ func TestCLIContract_NoStateLeak(t *testing.T) {
 		checkWith     func(t *testing.T, r leakRun)
 		checkWithout  func(t *testing.T, r leakRun)
 	}{
-		{"-t/--target", plain, []string{cmdValidate, "-t", litDev}, []string{"validate"},
+		{"-t/--target", plain, []string{cmdValidate, "-t", litDev}, []string{cmdValidate},
 			func(t *testing.T, r leakRun) {
 				require.NoError(t, r.err, r.stderr)
 				assert.NotZero(t, r.spy.listCalls, "live validation with -t")
@@ -578,6 +578,8 @@ func TestCLIContract_NoStateLeak(t *testing.T) {
 			pullErr(`unknown schema "nope" in catalog "main"`), pullSkipped},
 		{"pull --tblproperties", upToDate, []string{cmdPull, "-t", litDev, flagTblproperties, "a,,b"}, []string{cmdPull, "-t", litDev},
 			pullErr("--tblproperties"), pullSkipped},
+		{"pull --tblproperties none,x", upToDate, []string{cmdPull, "-t", litDev, flagTblproperties, "none,x"}, []string{cmdPull, "-t", litDev},
+			pullErr("cannot be combined"), pullSkipped},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -600,7 +602,7 @@ func TestCLIContract_NoStateLeak(t *testing.T) {
 
 // --debug was removed (it logged nothing): it is an unknown flag for every command, exit code 1.
 func TestCLIContract_DebugFlagIsUnknown(t *testing.T) {
-	for _, name := range []string{"plan", cmdApply, "validate", cmdPull, "drop", "init", "version"} {
+	for _, name := range []string{cmdPlan, cmdApply, cmdValidate, cmdPull, "drop", "init", "version"} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := executeCmdSplit(name, "--debug")
 			require.Error(t, err)

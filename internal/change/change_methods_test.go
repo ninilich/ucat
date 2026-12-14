@@ -71,6 +71,12 @@ func TestAddColumnChange_Describe_ColumnNameInQuotes(t *testing.T) {
 	desc := ch.Describe()
 	assert.Contains(t, desc, `"my_col"`,
 		"AddColumnChange.Describe() must wrap column name in double quotes; got: %q", desc)
+
+	// the position, when there is one, follows the type
+	ch.After = "prev"
+	assert.Equal(t, `add column "my_col" STRING after "prev"`, ch.Describe())
+	ch.First = true
+	assert.Equal(t, `add column "my_col" STRING first`, ch.Describe())
 }
 
 // TestDropColumnChange_Describe_ColumnNameInQuotes verifies the same for DropColumnChange.

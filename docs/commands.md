@@ -28,7 +28,8 @@ ucat init
 Asks for the project name, one logical catalog and schema, the target names and, per target, the workspace host, the
 Unity Catalog catalog name and the SQL warehouse ID. An empty answer takes the default in brackets. Every answer is
 checked before a file is written. With one target the default Unity Catalog catalog is the logical name; with several it
-is `<logical>_<target>`. It creates `ucat.yml`, `catalogs/<catalog>.yml`, `targets/<target>.yml` and the tables directory.
+is `<logical>_<target>`. It creates `ucat.yml` (with default settings, adjust them as needed, see
+[Project layout](project-layout.md#ucatyml)), `catalogs/<catalog>.yml`, `targets/<target>.yml` and the tables directory.
 `init` does not roll back: after an error in the middle it lists the files it already created.
 
 ## validate
@@ -40,7 +41,7 @@ ucat validate -t dev     # plus Unity Catalog
 
 Local checks cover `ucat.yml`, catalogs, targets and tables: syntax, unknown keys, names, types, duplicates, references
 to schemas, mutually exclusive options. With `-t` ucat also checks that every catalog and schema exists, that the
-warehouse is reachable, and reports the warnings of the diff (for example a `rename_from` that can be removed). It also
+warehouse is reachable, and reports the warnings of the diff (for example a `rename_from` that can be removed). The hint about a `null` property that is already absent is printed only by `plan` and `apply`. It also
 reports planning errors such as an unsupported type change. When a check fails the command exits with code 1 and
 `Error: live validation failed for <check>` (for example `schema dev.silver`) naming the first failed one; a schema
 with planning errors still shows `✓ schema dev.silver exists`, the errors are printed on stderr. Permissions are not
@@ -110,7 +111,9 @@ Before it sends anything, `drop` reads the kind of the object (the table name is
 A view, an external table, a materialized view or a streaming table is refused with an error
 (exit code 1) and nothing is dropped, because ucat manages managed Delta tables only. A managed Iceberg table is not
 told from a Delta table (see [Limitations](limitations.md#not-in-v1)) and is dropped. A table that does not exist is a
-warning with exit code 0, so a repeated run of a pipeline does not fail; a typo in `--table` shows up as that warning.
+warning with exit code 0 (`... does not exist or is not visible to you; nothing to drop`), so a repeated run of a pipeline
+does not fail; a typo in `--table` shows up as that warning. A table that your principal is not allowed to see may give
+the same warning.
 `drop: true` in a file works the same way.
 After Ctrl+C: before the `DROP` is sent (the lookup of the table included) nothing is dropped; once it is sent it is
 awaited. After a second signal the outcome is unknown, so check with `ucat plan` or `ucat pull`.
@@ -121,23 +124,27 @@ awaited. After a second signal the outcome is unknown, so check with `ucat plan`
 ucat pull -t dev
 ucat pull -t dev --catalog main --schema silver
 ucat pull -t dev --force --tblproperties 'delta.*'
+ucat pull -t dev --tblproperties none
 ```
 
 Writes the managed Delta tables of the schemas declared in `catalogs/*.yml` as table files under `tables_dir`
 (`tables/<schema>/<table>.yml`). Views, external tables, materialized views and streaming tables are skipped silently.
 A managed Iceberg table is not told from a Delta table, so a file is written for it (see
 [Limitations](limitations.md#not-in-v1)). Tables that are already defined in some file are skipped unless
-`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are not
-written unless selected by `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`), because Delta and
-Databricks set many system properties of their own, and applying them from your YAML could fail or upgrade the table
-protocol. With `--force` a property that is already in the file is dropped from it unless you select it again.
+`--force`, which rewrites that file. `varchar(n)`/`char(n)` columns are written as `STRING` with a warning. `tblproperties` are
+written only if `--tblproperties` (comma-separated keys or prefixes ending in `*`, or `all`) or `pull_tblproperties` in
+[`ucat.yml`](project-layout.md#ucatyml) selects them, because Delta and Databricks set many system properties of their
+own, and applying them from your YAML could fail or upgrade the table protocol. The flag replaces the list from
+`ucat.yml`; `--tblproperties none` turns the list off for one run; an empty value counts as no flag. `all` works only as
+the flag, not in the list. With `--force` a property that is already in the file is dropped from it unless the selection
+includes it. A property named exactly `none` or `all` can only be selected with a prefix mask (for example `non*`).
 
 | Flag | Meaning |
 |---|---|
 | `--catalog <logical>` | Only this logical catalog |
 | `--schema <logical>` | Only this schema (requires `--catalog`) |
 | `--force` | Overwrite the files of tables that are already defined |
-| `--tblproperties <list>` | Keys to write |
+| `--tblproperties <list>` | Comma-separated keys or prefixes ending in `*` to write (replaces `pull_tblproperties`; default: that list, else none); `all` writes every key, `none` writes none |
 
 ## version
 

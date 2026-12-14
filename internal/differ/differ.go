@@ -134,13 +134,13 @@ func Diff(desired config.Table, live *backend.LiveTable) ([]change.Change, diag.
 // foreignTableError is the planning error for a desired table that matches a UC object ucat does not
 // manage. With rename_from the matched object can be the rename source, which the message names.
 func foreignTableError(desired config.Table, live *backend.LiveTable, path change.TablePath) diag.Diagnostic {
-	subject := path.Subject() + ":"
+	subject, hint := path.Subject()+":", "Rename or remove the table file"
 	if live.Name != desired.Name {
-		subject = fmt.Sprintf("%s: rename_from %q", path.Subject(), live.Name)
+		subject, hint = fmt.Sprintf("%s: rename_from %q", path.Subject(), live.Name), "Fix or remove rename_from"
 	}
 	return diag.Diagnostic{
 		Severity: diag.Error,
-		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat v1 manages managed Delta tables only", subject, live.Description()),
+		Summary:  fmt.Sprintf("%s exists in Unity Catalog as %s; ucat manages managed Delta tables only. %s", subject, live.Description(), hint),
 		Location: desired.SourceFile,
 	}
 }
@@ -274,7 +274,7 @@ func (d *columnDiff) renameColumn(col config.Column) bool {
 
 // stepAddAlter is step B: the add/alter pass. Reports whether it failed.
 func (d *columnDiff) stepAddAlter() (failed bool) {
-	for _, col := range d.desired.Columns {
+	for i, col := range d.desired.Columns {
 		if _, wasRenamed := d.renamedDesired[config.FoldName(col.Name)]; wasRenamed {
 			continue // already handled above
 		}
@@ -291,7 +291,17 @@ func (d *columnDiff) stepAddAlter() (failed bool) {
 				failed = true
 				continue
 			}
-			d.addsAlters = append(d.addsAlters, &change.AddColumnChange{Base: change.Base{Table: d.path}, Column: col})
+			add := &change.AddColumnChange{Base: change.Base{Table: d.path}, Column: col}
+			if d.desired.NewColumnPosition == config.NewColumnDeclared {
+				// Renames run first and new columns are added in file order, so the column
+				// declared before this one exists when this ADD COLUMN runs.
+				if i == 0 {
+					add.First = true
+				} else {
+					add.After = d.desired.Columns[i-1].Name
+				}
+			}
+			d.addsAlters = append(d.addsAlters, add)
 		} else if !d.appendColumnAlters(col, liveCol) {
 			failed = true
 		}
@@ -345,6 +355,40 @@ func splitProps(desired map[string]*string, live map[string]string) (set map[str
 	}
 	sort.Strings(unset)
 	return set, unset
+}
+
+// AbsentNullWarnings returns one warning per table whose file has tblproperties set to null for keys
+// the live table already lacks (the null is a no-op there: no UNSET is planned). System keys are
+// skipped. Tables that do not exist live yet (create), are dropped, or are foreign objects get no
+// warning. Used by plan and apply only; validate -t does not call it.
+func AbsentNullWarnings(desired []config.Table, live []*backend.LiveTable) diag.Diagnostics {
+	liveByName := make(map[string]*backend.LiveTable, len(live))
+	for _, t := range live {
+		liveByName[t.Name] = t
+	}
+	var diags diag.Diagnostics
+	for _, d := range desired {
+		l := matchLive(d, liveByName)
+		if d.Drop || l == nil || !l.IsManagedDelta() {
+			continue
+		}
+		var keys []string
+		for k, v := range d.TblProperties {
+			if _, isLive := l.Properties[k]; v == nil && !isLive && !backend.IsSystemTblPropKey(k) {
+				keys = append(keys, k)
+			}
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Strings(keys)
+		diags.Append(diag.Diagnostic{
+			Severity: diag.Warning,
+			Summary:  fmt.Sprintf("%s: tblproperties %s: null - already absent in this target; the line can be removed if no other target needs it", pathOf(d).Subject(), strings.Join(keys, ", ")),
+			Location: d.SourceFile,
+		})
+	}
+	return diags
 }
 
 // normalizeType returns the form of a column type used only for comparison: lower case with all

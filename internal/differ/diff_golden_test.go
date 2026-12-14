@@ -303,7 +303,7 @@ func schemaScenarios() []schemaScenario {
 		// the DiffSchema rename warning comes before the diagnostics of Diff for the same table
 		{"rename_from after apply plus partitioning warning", []config.Table{gdTable("new", func(t *config.Table) {
 			t.Columns = cols
-			t.RenameFrom = "old"
+			t.RenameFrom = litOld
 			t.Partitioning = &config.Partitioning{Columns: []string{"id"}}
 		})}, []*backend.LiveTable{gdLive("new", wc)}},
 		{"rename_from both exist plus column error", []config.Table{gdTable("new", func(t *config.Table) {

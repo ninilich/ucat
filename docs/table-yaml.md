@@ -77,6 +77,8 @@ lose anything.
 A **new** column with `nullable: false` in an existing table is rejected (Databricks cannot `ADD COLUMN ... NOT NULL`).
 Add it as nullable, fill it with data, then set `nullable: false`.
 
+Where a new column goes in an existing table (the end, or after the column written before it) depends on `new_column_position` in `ucat.yml`; see [Project layout](project-layout.md). The order of existing columns is never compared.
+
 ### Clustering and partitioning
 
 - `clustering.columns: [a, b]` runs `CLUSTER BY (a, b)`; `clustering.auto: true` runs `CLUSTER BY AUTO`.
@@ -101,7 +103,11 @@ tblproperties:
   delta.autoOptimize.optimizeWrite: null   # UNSET this property
 ```
 
-`pull` writes no properties unless you ask (`--tblproperties 'delta.*'`).
+A `null` for a property the live table already lacks changes nothing. `plan` and `apply` print one warning per table on
+stderr, for example `warning: table "sales.orders": tblproperties a, b: null - already absent in this target; the line can be removed if no other target needs it (<file>)`.
+The exit code and `--json` output do not change; system properties and tables that do not exist yet get no warning.
+
+`pull` writes no properties unless you ask (`--tblproperties 'delta.*'`) or list them in `pull_tblproperties` in `ucat.yml`.
 
 ### Renames
 

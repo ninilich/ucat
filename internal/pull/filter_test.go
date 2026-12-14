@@ -10,6 +10,8 @@ import (
 	"github.com/ninilich/ucat/internal/pull"
 )
 
+const litCannotCombine = "cannot be combined"
+
 func s(v string) *string { return &v }
 
 func TestParseFilterErrors(t *testing.T) {
@@ -17,7 +19,9 @@ func TestParseFilterErrors(t *testing.T) {
 		"a,,b":     "empty mask",
 		" ":        "empty mask",
 		"*":        "lone *",
-		"all,x":    "cannot be combined",
+		"all,x":    litCannotCombine,
+		"none,x":   litCannotCombine,
+		"x,none":   litCannotCombine,
 		"a*b":      "only allowed at the end",
 		"x,a*b,y*": "only allowed at the end",
 	}
@@ -39,11 +43,23 @@ func TestFilterSelect(t *testing.T) {
 	assert.Equal(t, map[string]*string{litOwner: s("a")}, f.Select(props), "exact mask does not take a longer key")
 
 	f, _ = pull.ParseFilter("owner*, quality.*, owner")
-	assert.Equal(t, map[string]*string{"owner": s("a"), "owner.team": s("b"), "quality.x": s("c")}, f.Select(props))
+	assert.Equal(t, map[string]*string{litOwner: s("a"), litOwnerTeam: s("b"), litQualityX: s("c")}, f.Select(props))
 
 	f, _ = pull.ParseFilter("all")
-	assert.Equal(t, map[string]*string{"owner": s("a"), "owner.team": s("b"), "quality.x": s("c"), "delta.minReaderVersion": s("1")}, f.Select(props))
+	assert.Equal(t, map[string]*string{"owner": s("a"), litOwnerTeam: s("b"), litQualityX: s("c"), "delta.minReaderVersion": s("1")}, f.Select(props))
 	assert.Nil(t, f.Select(nil))
+
+	f, _ = pull.ParseFilter("none")
+	assert.Nil(t, f.Select(props), "none writes nothing")
+	for _, v := range []string{" none ", "none "} {
+		f, err = pull.ParseFilter(v)
+		require.NoError(t, err, v)
+		assert.Nil(t, f.Select(props), "%q behaves like none", v)
+	}
+
+	f = pull.FilterFromList([]string{"owner*", "quality.*"})
+	assert.Equal(t, map[string]*string{"owner": s("a"), litOwnerTeam: s("b"), litQualityX: s("c")}, f.Select(props))
+	assert.Nil(t, pull.FilterFromList(nil).Select(props), "no list writes nothing")
 }
 
 func TestFilterWarnings(t *testing.T) {
@@ -60,6 +76,17 @@ func TestFilterWarnings(t *testing.T) {
 
 	f, _ = pull.ParseFilter("owner")
 	assert.Empty(t, f.Warnings())
+
+	f, _ = pull.ParseFilter("none")
+	assert.Empty(t, f.Warnings())
+
+	f = pull.FilterFromList([]string{"delta.*"})
+	w = f.Warnings()
+	require.Len(t, w, 1)
+	assert.Contains(t, w[0].Summary, `pull_tblproperties mask "delta.*"`)
+
+	f, _ = pull.ParseFilter("delta.*")
+	assert.Contains(t, f.Warnings()[0].Summary, `--tblproperties mask "delta.*"`)
 }
 
 func TestFilterUnmatchedWarnings(t *testing.T) {
@@ -68,6 +95,12 @@ func TestFilterUnmatchedWarnings(t *testing.T) {
 	w := f.UnmatchedWarnings()
 	require.Len(t, w, 1)
 	assert.Equal(t, `--tblproperties mask "c" matched no property`, w[0].Summary)
+
+	f = pull.FilterFromList([]string{"a", "c"})
+	f.Select(map[string]string{"a": "1"})
+	w = f.UnmatchedWarnings()
+	require.Len(t, w, 1)
+	assert.Equal(t, `pull_tblproperties mask "c" matched no property`, w[0].Summary)
 }
 
 func TestFilterSchemas(t *testing.T) {

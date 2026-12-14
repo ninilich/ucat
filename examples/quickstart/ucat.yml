@@ -1,2 +1,3 @@
 project: ucat-quickstart
 tables_dir: tables
+new_column_position: declared

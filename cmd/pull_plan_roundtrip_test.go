@@ -60,12 +60,19 @@ func TestPullThenPlan_RichTable_NoChanges(t *testing.T) {
 	for _, tp := range [][]string{nil, {flagTblproperties, litAll}, {flagTblproperties, "owner"}} {
 		t.Run(strJoin(tp), func(t *testing.T) {
 			tmpDir := setupTestProject(t)
+			if len(tp) == 0 {
+				withPullList(t, tmpDir, "owner") // list in ucat.yml, no flag
+			}
 			pullRich(t, tp...)
 
 			raw, err := os.ReadFile(filepath.Join(tmpDir, "tables", "silver", "orders.yml"))
 			require.NoError(t, err)
 			assert.NotContains(t, string(raw), "nullable: true")
 			assert.Contains(t, string(raw), "nullable: false")
+			if len(tp) == 0 {
+				assert.Contains(t, string(raw), "owner:", "the listed property is written")
+				assert.NotContains(t, string(raw), "delta.appendOnly")
+			}
 
 			proj, diags := config.LoadProject(tmpDir)
 			require.False(t, diags.HasError(), diags)

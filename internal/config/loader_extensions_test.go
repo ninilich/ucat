@@ -118,7 +118,7 @@ func TestSecondDocument_WarnedAndIgnored(t *testing.T) {
 	}
 	const warn = "the file has a second YAML document (after ---): it is ignored, only the first document is read"
 	cases := map[string]struct{ content, loc string }{
-		litProject: {"project: p\n---\nproject: q\n", "ucat.yml:2"},
+		litProject: {"project: p\n---\nproject: q\n", locYml2},
 		litCatalog: {"name: main\nuc_name: dev\n---\nname: other\n", pathCatalogMain + ":3"},
 		litTarget:  {"workspace:\n  host: https://x\n---\nworkspace: {}\n", "targets/dev.yml:3"},
 		litTable:   {"name: orders\nschema: silver\n---\nname: other\nschema: silver\n", "tables/silver/orders.yml:3"},

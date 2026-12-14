@@ -56,3 +56,4 @@ ucat.yml
 -- content ucat.yml
 | project: p#1
 | tables_dir: tables
+| new_column_position: declared

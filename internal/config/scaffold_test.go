@@ -57,7 +57,7 @@ func TestScaffold_ReadBackByStrictLoaders(t *testing.T) {
 func TestScaffold_Text(t *testing.T) {
 	proj, err := config.ScaffoldProject("demo")
 	require.NoError(t, err)
-	assert.Equal(t, "project: demo\ntables_dir: tables\n", proj)
+	assert.Equal(t, "project: demo\ntables_dir: tables\nnew_column_position: declared\n", proj)
 
 	cat, err := config.ScaffoldCatalog("main", "prod", "silver", "silver_uc")
 	require.NoError(t, err)

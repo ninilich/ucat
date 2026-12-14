@@ -230,6 +230,17 @@ func TestLoadTables_recursive(t *testing.T) {
 	tables, diags := config.LoadTables(root, proj)
 	require.False(t, diags.HasError(), diags)
 	assert.Len(t, tables, 3) // orders, customers, sessions
+	for _, tb := range tables {
+		assert.Empty(t, tb.NewColumnPosition)
+	}
+
+	// new_column_position of ucat.yml reaches every table
+	proj.NewColumnPosition = config.NewColumnDeclared
+	tables, diags = config.LoadTables(root, proj)
+	require.False(t, diags.HasError(), diags)
+	for _, tb := range tables {
+		assert.Equal(t, config.NewColumnDeclared, tb.NewColumnPosition, tb.Name)
+	}
 }
 
 func TestLoadTables_duplicate(t *testing.T) {
@@ -324,7 +335,7 @@ func TestStrict_unknownField_allLoaders(t *testing.T) {
 		loc   string
 		load  func(t *testing.T) diag.Diagnostics
 	}{
-		litProject: {"bar", "ucat.yml:2", func(t *testing.T) diag.Diagnostics {
+		litProject: {"bar", locYml2, func(t *testing.T) diag.Diagnostics {
 			root := t.TempDir()
 			writeFile(t, root, "ucat.yml", "project: p\nbar: 1\n")
 			_, d := config.LoadProject(root)
@@ -359,7 +370,7 @@ func TestStrict_unknownNestedField(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, root, "ucat.yml", "project: p\nworkspace:\n  hots: x\n")
 		_, d := config.LoadProject(root)
-		requireOneUnsupported(t, d, "hots", "ucat.yml:3")
+		requireOneUnsupported(t, d, "hots", locYml3)
 	})
 	t.Run("catalog schema", func(t *testing.T) {
 		root := t.TempDir()
@@ -408,7 +419,7 @@ func TestStrict_twoUnknownFields_orderedByLine(t *testing.T) {
 		assert.Equal(t, `field "zeta" is not supported; if the file was written for a newer ucat, upgrade ucat`, errs[0].Summary)
 		assert.Equal(t, `field "alpha" is not supported; if the file was written for a newer ucat, upgrade ucat`, errs[1].Summary)
 		assert.True(t, strings.HasSuffix(errs[0].Location, "ucat.yml:1"), errs[0].Location)
-		assert.True(t, strings.HasSuffix(errs[1].Location, "ucat.yml:3"), errs[1].Location)
+		assert.True(t, strings.HasSuffix(errs[1].Location, locYml3), errs[1].Location)
 	})
 }
 
@@ -476,7 +487,7 @@ func TestStrict_syntaxError_allLoaders(t *testing.T) {
 		loc  string
 		load func(t *testing.T, content string) diag.Diagnostics
 	}{
-		"project": {"ucat.yml:4", func(t *testing.T, c string) diag.Diagnostics {
+		"project": {locYml4, func(t *testing.T, c string) diag.Diagnostics {
 			root := t.TempDir()
 			writeFile(t, root, "ucat.yml", c)
 			_, d := config.LoadProject(root)
@@ -573,14 +584,14 @@ func TestLoadCatalogs_sortedAndSkipsDirs(t *testing.T) {
 	assert.Equal(t, []string{"a", "b", "c"}, names)
 }
 
-func TestLoadProject_AbsoluteTablesDir(t *testing.T) {
+func TestLoadProject_Fields(t *testing.T) {
 	for _, v := range []string{"/a", `\a`, litCX, pathCX, "c:x", `\\srv\share`} {
 		root := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\ntables_dir: '"+v+"'\n"), 0644))
 		_, diags := config.LoadProject(root)
 		require.True(t, diags.HasError(), v)
 		assert.Equal(t, `tables_dir must be relative to the project root (got "`+v+`")`, diags[0].Summary)
-		assert.Equal(t, "ucat.yml:2", diags[0].Location)
+		assert.Equal(t, locYml2, diags[0].Location)
 	}
 	for _, v := range []string{"tables", "./tables", pathAB, `tables\prod`, `..\tables`, ""} {
 		root := t.TempDir()
@@ -588,4 +599,67 @@ func TestLoadProject_AbsoluteTablesDir(t *testing.T) {
 		_, diags := config.LoadProject(root)
 		assert.False(t, diags.HasError(), v)
 	}
+	// new_column_position (same ucat.yml checks): two values, empty is allowed, anything else is an error.
+	for _, v := range []string{"end", "declared", ""} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\nnew_column_position: '"+v+"'\n"), 0644))
+		cfg, diags := config.LoadProject(root)
+		assert.False(t, diags.HasError(), v)
+		assert.Equal(t, v, cfg.NewColumnPosition)
+	}
+	for _, v := range []string{"yaml", "Declared", "after"} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\nnew_column_position: "+v+"\n"), 0644))
+		_, diags := config.LoadProject(root)
+		require.True(t, diags.HasError(), v)
+		assert.Equal(t, `new_column_position must be "end" or "declared" (got "`+v+`")`, diags[0].Summary)
+		assert.Equal(t, locYml2, diags[0].Location)
+	}
+
+	// pull_tblproperties: valid lists and the absent key
+	for yml, want := range map[string][]string{
+		"project: p\npull_tblproperties: [a, b.*]\n":     {"a", "b.*"},
+		"project: p\npull_tblproperties: []\n":           nil,
+		"project: p\n":                                   nil,
+		"project: p\npull_tblproperties:\n  - delta.*\n": {"delta.*"},
+	} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte(yml), 0644))
+		cfg, diags := config.LoadProject(root)
+		assert.False(t, diags.HasError(), yml)
+		assert.ElementsMatch(t, want, cfg.PullTblProperties, yml)
+	}
+	// invalid lists: exact summary and the line of the offending entry (the key line for flow style)
+	const pre = "pull_tblproperties: "
+	allMsg := pre + `"all" is only allowed as the --tblproperties flag, not in the list; list the keys or masks instead`
+	for _, tc := range []struct{ yml, summary, loc string }{
+		{"project: p\npull_tblproperties:\n  - a\n  - \"\"\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties:\n  - a\n  -\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties:\n  - a\n  - \"  \"\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties: [a, \"\"]\n", pre + "entry 2 is empty", locYml2},
+		{"project: p\npull_tblproperties: [a,\n  \"\"]\n", pre + "entry 2 is empty", locYml3},
+		{"project: p\npull_tblproperties:\n  - a\n  - \"a \"\n", pre + `entry 2 "a " has surrounding spaces`, locYml4},
+		{"project: p\npull_tblproperties:\n  - \" a\"\n", pre + `entry 1 " a" has surrounding spaces`, locYml3},
+		{"project: p\npull_tblproperties:\n  - \"a,b\"\n", pre + `"a,b" contains a comma; write each key as its own entry`, locYml3},
+		{"project: p\npull_tblproperties:\n  - \"*\"\n", pre + "a lone * is not allowed; list the keys or prefix masks you want", locYml3},
+		{"project: p\npull_tblproperties:\n  - a*b\n", pre + `* is only allowed at the end of a mask, got "a*b"`, locYml3},
+		{"project: p\npull_tblproperties:\n  - all\n", allMsg, locYml3},
+		{"project: p\npull_tblproperties:\n  - x\n  - all\n", allMsg, locYml4},
+		{"project: p\npull_tblproperties: [all, x]\n", allMsg, locYml2},
+		{"project: p\npull_tblproperties:\n  - none\n", pre + `"none" is not a mask; remove the key to write no properties`, locYml3},
+		{"project: p\npull_tblproperties:\n  - a\n  - b\n  - a\n", pre + `duplicate mask "a" (entries 1 and 3)`, "ucat.yml:5"},
+	} {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte(tc.yml), 0644))
+		_, diags := config.LoadProject(root)
+		require.True(t, diags.HasError(), tc.yml)
+		assert.Equal(t, tc.summary, diags[0].Summary, tc.yml)
+		assert.Equal(t, tc.loc, diags[0].Location, tc.yml)
+	}
+	// a scalar instead of a list is a type error of the strict loader
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\npull_tblproperties: owner\n"), 0644))
+	_, diags := config.LoadProject(root)
+	require.True(t, diags.HasError())
+	assert.Contains(t, diags[0].Location, locYml2)
 }

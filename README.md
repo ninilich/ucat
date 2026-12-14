@@ -13,6 +13,7 @@
   <a href="https://ucat.dev/">Website</a> ·
   <a href="docs/getting-started.md">Getting started</a> ·
   <a href="docs/README.md">Documentation</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://github.com/ninilich/ucat/actions/workflows/ci.yml"><img src="https://github.com/ninilich/ucat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
@@ -25,13 +26,13 @@ time, and each target can point to its own workspace. No state file.
 $ ucat plan -t dev
 `dev`.`silver`.`orders`
   ~ set 1 tblproperties
-  ~ add column "discount" DOUBLE
+  ~ add column "discount" DOUBLE after "id"
 
 Plan: 0 to add, 1 to change, 0 to destroy.
 
 $ ucat apply -t dev
 [1/2] applied in 0.9s: set 1 tblproperties
-[2/2] applied in 1.4s: add column "discount" DOUBLE
+[2/2] applied in 1.4s: add column "discount" DOUBLE after "id"
 Apply complete in 2.3s.
 ```
 

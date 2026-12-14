@@ -27,7 +27,7 @@ func TestApplyJSON_Success_StdoutWriteErrorIsReported(t *testing.T) {
 	useSpy(t, b)
 
 	var errBuf bytes.Buffer
-	err := execRoot(failingWriter{}, &errBuf, []string{"apply", "-t", litDev, flagJSON, flagAutoApprove})
+	err := execRoot(failingWriter{}, &errBuf, []string{cmdApply, "-t", litDev, flagJSON, flagAutoApprove})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errStdoutClosed)
 	assert.Equal(t, 1, codeOf(err))
@@ -43,7 +43,7 @@ func TestApplyJSON_Failure_StdoutWriteErrorDoesNotHideApplyError(t *testing.T) {
 	useSpy(t, b)
 
 	var errBuf bytes.Buffer
-	err := execRoot(failingWriter{}, &errBuf, []string{"apply", "-t", "dev", "--json", "--auto-approve"})
+	err := execRoot(failingWriter{}, &errBuf, []string{cmdApply, "-t", "dev", "--json", "--auto-approve"})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, errStdoutClosed)
 	assert.Contains(t, err.Error(), "apply failed after 1/3")

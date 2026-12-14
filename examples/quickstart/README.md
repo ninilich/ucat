@@ -106,15 +106,15 @@ ucat plan -t dev --show-sql
 ```
   `your_catalog`.`shop`.`orders`
     ~ set 1 tblproperties
-    ~ add column "discount" DECIMAL(5,2)
+    ~ add column "discount" DECIMAL(5,2) after "amount"
     ~ set clustering by (customer_id)
 
 Plan: 0 to add, 3 to change, 0 to destroy.
 set 1 tblproperties
     ALTER TABLE `your_catalog`.`shop`.`orders` SET TBLPROPERTIES ('delta.enableChangeDataFeed'='true')
 
-add column "discount" DECIMAL(5,2)
-    ALTER TABLE `your_catalog`.`shop`.`orders` ADD COLUMN `discount` DECIMAL(5,2) COMMENT 'Percent off the amount'
+add column "discount" DECIMAL(5,2) after "amount"
+    ALTER TABLE `your_catalog`.`shop`.`orders` ADD COLUMN `discount` DECIMAL(5,2) COMMENT 'Percent off the amount' AFTER `amount`
 
 set clustering by (customer_id)
     ALTER TABLE `your_catalog`.`shop`.`orders` CLUSTER BY (`customer_id`)
@@ -126,7 +126,7 @@ You wrote the end state; ucat worked out the three `ALTER` statements. Apply the
 $ ucat apply -t dev
 ...
   [1/3] applied in 1.4s: `your_catalog`.`shop`.`orders` - set 1 tblproperties
-  [2/3] applied in 1.1s: `your_catalog`.`shop`.`orders` - add column "discount" DECIMAL(5,2)
+  [2/3] applied in 1.1s: `your_catalog`.`shop`.`orders` - add column "discount" DECIMAL(5,2) after "amount"
   [3/3] applied in 878ms: `your_catalog`.`shop`.`orders` - set clustering by (customer_id)
 
 Apply complete in 3.4s.
