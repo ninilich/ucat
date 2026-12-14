@@ -86,4 +86,11 @@ expect_exit "broken table yaml" 1
 expect_out "broken table yaml" 'drop requires a SQL warehouse'
 expect_not_out "broken table yaml" 'is not supported'
 
+# ---------------------------------------------------------------- v1.2.0 pull --tblproperties
+# "none" cannot be combined with other masks: rejected before any backend call.
+new_project v120_pull
+run pull -t dev --tblproperties none,x
+expect_exit "v120 pull --tblproperties none,x" 1
+expect_out "v120 pull --tblproperties none,x" '--tblproperties: "none" cannot be combined with other masks'
+
 summary

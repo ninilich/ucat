@@ -78,6 +78,45 @@ for f in ucat.yml catalogs/demo_catalog.yml targets/dev.yml; do
   expect_out "E1 $f" "$want"
 done
 
+# ---------------------------------------------------------------- v1.2.0 ucat.yml keys
+# new_column_position and pull_tblproperties are checked while the project config loads
+# (before any backend call), so validate fails with ucat.yml:<line>.
+new_project v120_cfg
+printf 'project: smoke\ntables_dir: tables\nnew_column_position: x\n' >ucat.yml
+run validate
+expect_exit "v120 new_column_position x" 1
+expect_out "v120 new_column_position x" 'new_column_position must be "end" or "declared" (got "x") (ucat.yml:3)'
+expect_out "v120 new_column_position x" 'Error: failed to load project config'
+for v in end declared; do
+  printf 'project: smoke\ntables_dir: tables\nnew_column_position: %s\n' "$v" >ucat.yml
+  run validate
+  expect_exit "v120 new_column_position $v" 0
+  expect_not_out "v120 new_column_position $v" 'new_column_position must be'
+done
+printf 'project: smoke\ntables_dir: tables\npull_tblproperties:\n  - delta.a\n  - all\n' >ucat.yml
+run validate
+expect_exit "v120 pull_tblproperties all" 1
+expect_out "v120 pull_tblproperties all" 'pull_tblproperties: "all" is only allowed as the --tblproperties flag, not in the list'
+expect_out "v120 pull_tblproperties all" '(ucat.yml:'
+printf 'project: smoke\ntables_dir: tables\npull_tblproperties:\n  - delta.a\n  - delta.a\n' >ucat.yml
+run validate
+expect_exit "v120 pull_tblproperties duplicate" 1
+expect_out "v120 pull_tblproperties duplicate" 'duplicate mask "delta.a"'
+expect_out "v120 pull_tblproperties duplicate" '(ucat.yml:'
+printf 'project: smoke\ntables_dir: tables\npull_tblproperties:\n  - delta.a\n  - ""\n' >ucat.yml
+run validate
+expect_exit "v120 pull_tblproperties empty entry" 1
+expect_out "v120 pull_tblproperties empty entry" 'entry 2 is empty'
+expect_out "v120 pull_tblproperties empty entry" '(ucat.yml:'
+printf 'project: smoke\ntables_dir: tables\npull_tblproperties:\n  - none\n' >ucat.yml
+run validate
+expect_exit "v120 pull_tblproperties none" 1
+expect_out "v120 pull_tblproperties none" '"none" is not a mask'
+expect_out "v120 pull_tblproperties none" '(ucat.yml:'
+printf 'project: smoke\ntables_dir: tables\npull_tblproperties:\n  - delta.a\n  - "custom.*"\n' >ucat.yml
+run validate
+expect_exit "v120 pull_tblproperties valid" 0
+
 # ---------------------------------------------------------------- E3
 # Only validate: plan/pull would connect to the (dummy) workspace.
 new_project e3
