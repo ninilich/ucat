@@ -33,7 +33,7 @@ workspace:
   warehouse_id: abc123      # default SQL warehouse; a target can override it
 ```
 
-Without `new_column_position` a new column is added at the end of the table, as before.
+Without `new_column_position` a new column is added at the end of the table, as before. Any other value is an error: `new_column_position must be "end" or "declared" (got "x")`, with the line in `ucat.yml`. ucat 1.0.x and 1.1.x reject a `ucat.yml` that has this key (unknown key).
 
 `tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables. `pull` writes its
 files under `tables_dir`, so with `..` it can write outside the project root.
@@ -53,7 +53,7 @@ entry, an entry with surrounding spaces, a duplicate, a comma in an entry (write
 `*`, a `*` anywhere but the end of an entry, `all` (it stays a flag value) and `none`. Every command that reads the
 project (`validate`, `plan`, `apply`, `pull`) loads `ucat.yml`, so a bad list fails all of them. A property that `pull`
 has written is declared in the table file, so `plan` and `apply` manage it like any other. ucat 1.0.x and 1.1.x reject
-a `ucat.yml` that has this key (unknown key), so upgrade everyone who uses the project together.
+a `ucat.yml` that has this key (unknown key), so upgrade everyone who uses the project together. The same holds for `new_column_position`.
 
 An empty `ucat.yml` is valid.
 

@@ -144,7 +144,7 @@ includes it. A property named exactly `none` or `all` can only be selected with 
 | `--catalog <logical>` | Only this logical catalog |
 | `--schema <logical>` | Only this schema (requires `--catalog`) |
 | `--force` | Overwrite the files of tables that are already defined |
-| `--tblproperties <list>` | Keys to write (replaces `pull_tblproperties`); `all`, `none` |
+| `--tblproperties <list>` | Comma-separated keys or prefixes ending in `*` to write (replaces `pull_tblproperties`; default: that list, else none); `all` writes every key, `none` writes none |
 
 ## version
 

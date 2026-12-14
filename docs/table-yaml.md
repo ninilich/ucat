@@ -77,6 +77,8 @@ lose anything.
 A **new** column with `nullable: false` in an existing table is rejected (Databricks cannot `ADD COLUMN ... NOT NULL`).
 Add it as nullable, fill it with data, then set `nullable: false`.
 
+Where a new column goes in an existing table (the end, or after the column written before it) depends on `new_column_position` in `ucat.yml`; see [Project layout](project-layout.md). The order of existing columns is never compared.
+
 ### Clustering and partitioning
 
 - `clustering.columns: [a, b]` runs `CLUSTER BY (a, b)`; `clustering.auto: true` runs `CLUSTER BY AUTO`.

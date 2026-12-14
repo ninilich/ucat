@@ -152,6 +152,15 @@ the schema in Unity Catalog first.
 
 The selectors take the logical names of the YAML, without regard to case. The error lists what is available.
 
+## `pull_tblproperties: ...` or `--tblproperties: ...` error
+
+Both the list in `ucat.yml` and the flag follow the same rules: keys and masks only, a `*` only at the end of a mask.
+Errors in the list carry the line of the entry (`ucat.yml:<line>`) and stop `validate`, `plan`, `apply` and `pull`, for
+example `pull_tblproperties: entry 2 is empty`, or `"all" is only allowed as the --tblproperties flag, not in the list`.
+Errors in the flag stop `pull` before it reads anything, for example `--tblproperties: "none" cannot be combined with
+other masks`. Fix the entry: write one key or mask per entry, without spaces around it, and use `all` and `none` only as
+the flag value. See [Commands](commands.md#pull).
+
 ## Something else
 
 Run `ucat plan -t <target> --show-sql` to see the exact SQL, and open an issue with the output and the ucat version
