@@ -3,7 +3,7 @@
 A plan, not a promise. Priorities follow what users report: open an issue (or add a +1 to an existing one) to say what
 matters to you. In 1.x only optional YAML keys and JSON fields are added; changes that break existing files wait for v2.
 
-## v1.0
+## Now (v1)
 
 Managed tables of Unity Catalog. See [Limitations](docs/limitations.md) for exactly what is in and out.
 

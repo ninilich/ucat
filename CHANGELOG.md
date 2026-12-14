@@ -6,7 +6,7 @@ changes, not every fix.
 
 ## 1.2.0
 
-Where a new column goes, a shorter list of properties for `pull`, and a hint in an error.
+Where a new column goes, a shorter list of properties for `pull`, and a clearer error for a name that is already taken.
 
 ### What changed
 
