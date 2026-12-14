@@ -196,7 +196,7 @@ func TestApplyJSON_FailureOnSecond(t *testing.T) {
 	assert.Equal(t, "add_column", r.Failed.Op)
 	assert.Equal(t, "b", r.Failed.Column)
 	assert.Equal(t, "dev.silver.orders", r.Failed.Path)
-	assert.Equal(t, []string{litDev, litSilver, "orders"}, []string{r.Failed.Catalog, r.Failed.Schema, r.Failed.Table})
+	assert.Equal(t, []string{litDev, litSilver, sameNameTable}, []string{r.Failed.Catalog, r.Failed.Schema, r.Failed.Table})
 	assert.NotEmpty(t, r.Failed.Description)
 	assert.Contains(t, r.Failed.Error, "boom")
 	assert.Contains(t, stderr, "[1/3] applied")

@@ -224,7 +224,7 @@ func TestValidateTarget_Lifecycle_FixTarget(t *testing.T) {
 	writeFile(t, targetPath, "workspace:\n  host: https://dev.example.com\ncatalogs:\n  main:\n    uc_name: Prod\n")
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(backend.SchemaRef{UCCatalog: litProd, UCSchema: litSilver}, []*backend.LiveTable{
-		backendtest.LiveOf(config.Table{Name: "orders", Schema: litSilver, ResolvedCatalog: "prod", ResolvedSchema: litSilver,
+		backendtest.LiveOf(config.Table{Name: sameNameTable, Schema: litSilver, ResolvedCatalog: "prod", ResolvedSchema: litSilver,
 			Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
 	})
 	useSpy(t, newSpy(mock))

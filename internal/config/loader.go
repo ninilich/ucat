@@ -276,53 +276,63 @@ func keyItemLine(data []byte, key string, idx int) int {
 	return items[idx].Line
 }
 
+// pullTblPropertiesEntries returns the entries of pull_tblproperties. yaml.v3 drops a null item
+// ("-", "~", "null") when decoding into []string (checked), so the list would be shorter and the item
+// would go unreported; read the entries from the nodes so that it is reported as an empty entry.
+// An alias item (*name) is resolved to the node it points to.
+func pullTblPropertiesEntries(data []byte, key string, list []string) []string {
+	n := keyItems(data, key)
+	if len(n) == 0 {
+		return append([]string(nil), list...)
+	}
+	out := make([]string, 0, len(n))
+	for _, it := range n {
+		if it.Kind == yaml.AliasNode && it.Alias != nil {
+			it = it.Alias
+		}
+		if it.Tag == "!!null" {
+			out = append(out, "")
+		} else {
+			out = append(out, it.Value)
+		}
+	}
+	return out
+}
+
+// pullTblPropertyProblem describes what is wrong with the i-th (0-based) entry m, or "" when it is
+// fine. first records the index of each mask seen so far, to find duplicates.
+func pullTblPropertyProblem(i int, m string, first map[string]int) string {
+	switch {
+	case strings.TrimSpace(m) == "":
+		return fmt.Sprintf("entry %d is empty", i+1)
+	case m != strings.TrimSpace(m):
+		return fmt.Sprintf("entry %d %q has surrounding spaces", i+1, m)
+	case strings.Contains(m, ","):
+		return fmt.Sprintf("%q contains a comma; write each key as its own entry", m)
+	case m == "*":
+		return "a lone * is not allowed; list the keys or prefix masks you want"
+	case strings.Contains(m, "*") && strings.Index(m, "*") != len(m)-1:
+		return fmt.Sprintf("* is only allowed at the end of a mask, got %q", m)
+	case m == ReservedAll:
+		return `"all" is only allowed as the --tblproperties flag, not in the list; list the keys or masks instead`
+	case m == ReservedNone:
+		return `"none" is not a mask; remove the key to write no properties`
+	}
+	if j, dup := first[m]; dup {
+		return fmt.Sprintf("duplicate mask %q (entries %d and %d)", m, j+1, i+1)
+	}
+	first[m] = i
+	return ""
+}
+
 // pullTblPropertiesDiags checks the pull_tblproperties list of ucat.yml; the first problem is returned.
 // "all" is a flag-only value, "none" is not a mask, so both are errors here.
 func pullTblPropertiesDiags(rel string, data []byte, list []string) diag.Diagnostics {
 	var diags diag.Diagnostics
 	const key = "pull_tblproperties"
 	first := map[string]int{}
-	// yaml.v3 drops a null item ("-", "~", "null") when decoding into []string (checked), so the list
-	// would be shorter and the item would go unreported; read the entries from the nodes so that it is
-	// reported as an empty entry. An alias item (*name) is resolved to the node it points to.
-	list = append([]string(nil), list...)
-	if n := keyItems(data, key); len(n) > 0 {
-		list = list[:0]
-		for _, it := range n {
-			if it.Kind == yaml.AliasNode && it.Alias != nil {
-				it = it.Alias
-			}
-			if it.Tag == "!!null" {
-				list = append(list, "")
-			} else {
-				list = append(list, it.Value)
-			}
-		}
-	}
-	for i, m := range list {
-		problem := ""
-		switch {
-		case strings.TrimSpace(m) == "":
-			problem = fmt.Sprintf("entry %d is empty", i+1)
-		case m != strings.TrimSpace(m):
-			problem = fmt.Sprintf("entry %d %q has surrounding spaces", i+1, m)
-		case strings.Contains(m, ","):
-			problem = fmt.Sprintf("%q contains a comma; write each key as its own entry", m)
-		case m == "*":
-			problem = "a lone * is not allowed; list the keys or prefix masks you want"
-		case strings.Contains(m, "*") && strings.Index(m, "*") != len(m)-1:
-			problem = fmt.Sprintf("* is only allowed at the end of a mask, got %q", m)
-		case m == ReservedAll:
-			problem = `"all" is only allowed as the --tblproperties flag, not in the list; list the keys or masks instead`
-		case m == ReservedNone:
-			problem = `"none" is not a mask; remove the key to write no properties`
-		default:
-			if j, dup := first[m]; dup {
-				problem = fmt.Sprintf("duplicate mask %q (entries %d and %d)", m, j+1, i+1)
-			} else {
-				first[m] = i
-			}
-		}
+	for i, m := range pullTblPropertiesEntries(data, key, list) {
+		problem := pullTblPropertyProblem(i, m, first)
 		if problem == "" {
 			continue
 		}

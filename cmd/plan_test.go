@@ -263,7 +263,7 @@ func TestPlan_AbsentNullTblpropWarning(t *testing.T) {
 		live     func() *backend.LiveTable
 		wantWarn string // full stderr line, empty = no warning at all
 	}{
-		{"absent keys: one warning, keys sorted, system key skipped", "orders", cols + nullProps,
+		{"absent keys: one warning, keys sorted, system key skipped", sameNameTable, cols + nullProps,
 			func() *backend.LiveTable {
 				return backendtest.Live(litDev, litSilver, litOrders, backendtest.Col("id", "BIGINT"))
 			},
@@ -283,7 +283,7 @@ func TestPlan_AbsentNullTblpropWarning(t *testing.T) {
 			`warning: table "silver.orders_v2": tblproperties alpha` + strings.Replace(tail, "orders.yml", "orders_v2.yml", 1)},
 	}
 	for _, tt := range tests {
-		for _, cmd := range []string{"plan", "apply"} {
+		for _, cmd := range []string{cmdPlan, cmdApply} {
 			t.Run(tt.name+"/"+cmd, func(t *testing.T) {
 				dir := setupTestProject(t)
 				addTableFile(t, dir, litSilver, tt.file, tt.yaml)
@@ -292,7 +292,7 @@ func TestPlan_AbsentNullTblpropWarning(t *testing.T) {
 				useBackend(t, mock)
 
 				args := []string{cmd, "-t", litDev}
-				if cmd == "apply" {
+				if cmd == cmdApply {
 					args = append(args, "--auto-approve")
 				}
 				_, stderr, _ := executeCmdSplit(args...)

@@ -313,7 +313,7 @@ func TestDropColumn_LookaheadUnset_Errors(t *testing.T) {
 	errs := runDefault(plan, newMockWithProps(map[string]string{propColumnMapping: litName}))
 	require.Len(t, errs, 1)
 	assert.Contains(t, errs[0], "sets it to null")
-	other := change.TablePath{Catalog: litProd, Schema: litSilver, Name: "other"}
+	other := change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOther}
 	plan[0] = &change.UnsetTBLPropertiesChange{Base: change.Base{Table: other}, Keys: []string{propColumnMapping}}
 	assert.Empty(t, runDefault(plan, newMockWithProps(map[string]string{propColumnMapping: litName})))
 }

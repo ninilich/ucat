@@ -230,7 +230,7 @@ func TestForeignSelectors(t *testing.T) {
 		args    []string
 		wantErr bool
 	}{
-		{"all", nil, true},
+		{litAll, nil, true},
 		{"schema silver", []string{flagSchema, litSilver}, true},
 		{"schema SILVER", []string{flagSchema, "SILVER"}, true},
 		{"table silver.orders", []string{flagTable, "silver.orders"}, true},

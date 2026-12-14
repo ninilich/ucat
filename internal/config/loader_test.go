@@ -335,7 +335,7 @@ func TestStrict_unknownField_allLoaders(t *testing.T) {
 		loc   string
 		load  func(t *testing.T) diag.Diagnostics
 	}{
-		litProject: {"bar", "ucat.yml:2", func(t *testing.T) diag.Diagnostics {
+		litProject: {"bar", locYml2, func(t *testing.T) diag.Diagnostics {
 			root := t.TempDir()
 			writeFile(t, root, "ucat.yml", "project: p\nbar: 1\n")
 			_, d := config.LoadProject(root)
@@ -370,7 +370,7 @@ func TestStrict_unknownNestedField(t *testing.T) {
 		root := t.TempDir()
 		writeFile(t, root, "ucat.yml", "project: p\nworkspace:\n  hots: x\n")
 		_, d := config.LoadProject(root)
-		requireOneUnsupported(t, d, "hots", "ucat.yml:3")
+		requireOneUnsupported(t, d, "hots", locYml3)
 	})
 	t.Run("catalog schema", func(t *testing.T) {
 		root := t.TempDir()
@@ -419,7 +419,7 @@ func TestStrict_twoUnknownFields_orderedByLine(t *testing.T) {
 		assert.Equal(t, `field "zeta" is not supported; if the file was written for a newer ucat, upgrade ucat`, errs[0].Summary)
 		assert.Equal(t, `field "alpha" is not supported; if the file was written for a newer ucat, upgrade ucat`, errs[1].Summary)
 		assert.True(t, strings.HasSuffix(errs[0].Location, "ucat.yml:1"), errs[0].Location)
-		assert.True(t, strings.HasSuffix(errs[1].Location, "ucat.yml:3"), errs[1].Location)
+		assert.True(t, strings.HasSuffix(errs[1].Location, locYml3), errs[1].Location)
 	})
 }
 
@@ -487,7 +487,7 @@ func TestStrict_syntaxError_allLoaders(t *testing.T) {
 		loc  string
 		load func(t *testing.T, content string) diag.Diagnostics
 	}{
-		"project": {"ucat.yml:4", func(t *testing.T, c string) diag.Diagnostics {
+		"project": {locYml4, func(t *testing.T, c string) diag.Diagnostics {
 			root := t.TempDir()
 			writeFile(t, root, "ucat.yml", c)
 			_, d := config.LoadProject(root)
@@ -591,7 +591,7 @@ func TestLoadProject_Fields(t *testing.T) {
 		_, diags := config.LoadProject(root)
 		require.True(t, diags.HasError(), v)
 		assert.Equal(t, `tables_dir must be relative to the project root (got "`+v+`")`, diags[0].Summary)
-		assert.Equal(t, "ucat.yml:2", diags[0].Location)
+		assert.Equal(t, locYml2, diags[0].Location)
 	}
 	for _, v := range []string{"tables", "./tables", pathAB, `tables\prod`, `..\tables`, ""} {
 		root := t.TempDir()
@@ -613,7 +613,7 @@ func TestLoadProject_Fields(t *testing.T) {
 		_, diags := config.LoadProject(root)
 		require.True(t, diags.HasError(), v)
 		assert.Equal(t, `new_column_position must be "end" or "declared" (got "`+v+`")`, diags[0].Summary)
-		assert.Equal(t, "ucat.yml:2", diags[0].Location)
+		assert.Equal(t, locYml2, diags[0].Location)
 	}
 
 	// pull_tblproperties: valid lists and the absent key
@@ -633,20 +633,20 @@ func TestLoadProject_Fields(t *testing.T) {
 	const pre = "pull_tblproperties: "
 	allMsg := pre + `"all" is only allowed as the --tblproperties flag, not in the list; list the keys or masks instead`
 	for _, tc := range []struct{ yml, summary, loc string }{
-		{"project: p\npull_tblproperties:\n  - a\n  - \"\"\n", pre + "entry 2 is empty", "ucat.yml:4"},
-		{"project: p\npull_tblproperties:\n  - a\n  -\n", pre + "entry 2 is empty", "ucat.yml:4"},
-		{"project: p\npull_tblproperties:\n  - a\n  - \"  \"\n", pre + "entry 2 is empty", "ucat.yml:4"},
-		{"project: p\npull_tblproperties: [a, \"\"]\n", pre + "entry 2 is empty", "ucat.yml:2"},
-		{"project: p\npull_tblproperties: [a,\n  \"\"]\n", pre + "entry 2 is empty", "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - a\n  - \"a \"\n", pre + `entry 2 "a " has surrounding spaces`, "ucat.yml:4"},
-		{"project: p\npull_tblproperties:\n  - \" a\"\n", pre + `entry 1 " a" has surrounding spaces`, "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - \"a,b\"\n", pre + `"a,b" contains a comma; write each key as its own entry`, "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - \"*\"\n", pre + "a lone * is not allowed; list the keys or prefix masks you want", "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - a*b\n", pre + `* is only allowed at the end of a mask, got "a*b"`, "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - all\n", allMsg, "ucat.yml:3"},
-		{"project: p\npull_tblproperties:\n  - x\n  - all\n", allMsg, "ucat.yml:4"},
-		{"project: p\npull_tblproperties: [all, x]\n", allMsg, "ucat.yml:2"},
-		{"project: p\npull_tblproperties:\n  - none\n", pre + `"none" is not a mask; remove the key to write no properties`, "ucat.yml:3"},
+		{"project: p\npull_tblproperties:\n  - a\n  - \"\"\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties:\n  - a\n  -\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties:\n  - a\n  - \"  \"\n", pre + "entry 2 is empty", locYml4},
+		{"project: p\npull_tblproperties: [a, \"\"]\n", pre + "entry 2 is empty", locYml2},
+		{"project: p\npull_tblproperties: [a,\n  \"\"]\n", pre + "entry 2 is empty", locYml3},
+		{"project: p\npull_tblproperties:\n  - a\n  - \"a \"\n", pre + `entry 2 "a " has surrounding spaces`, locYml4},
+		{"project: p\npull_tblproperties:\n  - \" a\"\n", pre + `entry 1 " a" has surrounding spaces`, locYml3},
+		{"project: p\npull_tblproperties:\n  - \"a,b\"\n", pre + `"a,b" contains a comma; write each key as its own entry`, locYml3},
+		{"project: p\npull_tblproperties:\n  - \"*\"\n", pre + "a lone * is not allowed; list the keys or prefix masks you want", locYml3},
+		{"project: p\npull_tblproperties:\n  - a*b\n", pre + `* is only allowed at the end of a mask, got "a*b"`, locYml3},
+		{"project: p\npull_tblproperties:\n  - all\n", allMsg, locYml3},
+		{"project: p\npull_tblproperties:\n  - x\n  - all\n", allMsg, locYml4},
+		{"project: p\npull_tblproperties: [all, x]\n", allMsg, locYml2},
+		{"project: p\npull_tblproperties:\n  - none\n", pre + `"none" is not a mask; remove the key to write no properties`, locYml3},
 		{"project: p\npull_tblproperties:\n  - a\n  - b\n  - a\n", pre + `duplicate mask "a" (entries 1 and 3)`, "ucat.yml:5"},
 	} {
 		root := t.TempDir()
@@ -661,5 +661,5 @@ func TestLoadProject_Fields(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "ucat.yml"), []byte("project: p\npull_tblproperties: owner\n"), 0644))
 	_, diags := config.LoadProject(root)
 	require.True(t, diags.HasError())
-	assert.Contains(t, diags[0].Location, "ucat.yml:2")
+	assert.Contains(t, diags[0].Location, locYml2)
 }

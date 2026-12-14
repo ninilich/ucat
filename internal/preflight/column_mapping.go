@@ -45,18 +45,15 @@ func (c *ColumnMappingChecker) Check(ctx context.Context, ch change.Change, b ba
 	panic(fmt.Sprintf("preflight: ColumnMappingChecker cannot check %T (type %d): add it to columnMappingOps and Check", ch, int(ch.Type())))
 }
 
-// requireColumnMapping checks that delta.columnMapping.mode=name is set on table, either
-// by a SetTBLPropertiesChange earlier in the same plan or in live UC. A plan that unsets the
-// property for the table (null in the table file) is an error. op ("rename" or "drop") and
-// column name the blocked change in the error. Tables are named by change.TablePath.Label.
-func requireColumnMapping(ctx context.Context, plan []change.Change, table change.TablePath, b backend.UCBackend, op, column string) diag.Diagnostics {
-	livePath := table
-	unset := false
+// scanColumnMappingPlan reports whether the plan sets delta.columnMapping.mode=name on table,
+// whether it unsets the property, and the path under which the table lives in live UC.
+func scanColumnMappingPlan(plan []change.Change, table change.TablePath) (setToName, unset bool, livePath change.TablePath) {
+	livePath = table
 	for _, planned := range plan {
 		switch p := planned.(type) {
 		case *change.SetTBLPropertiesChange:
 			if p.Table.FullName() == table.FullName() && p.Properties["delta.columnMapping.mode"] == "name" {
-				return nil
+				return true, unset, livePath
 			}
 		case *change.UnsetTBLPropertiesChange:
 			if p.Table.FullName() == table.FullName() && slices.Contains(p.Keys, "delta.columnMapping.mode") {
@@ -68,6 +65,18 @@ func requireColumnMapping(ctx context.Context, plan []change.Change, table chang
 				livePath = p.OldPath
 			}
 		}
+	}
+	return false, unset, livePath
+}
+
+// requireColumnMapping checks that delta.columnMapping.mode=name is set on table, either
+// by a SetTBLPropertiesChange earlier in the same plan or in live UC. A plan that unsets the
+// property for the table (null in the table file) is an error. op ("rename" or "drop") and
+// column name the blocked change in the error. Tables are named by change.TablePath.Label.
+func requireColumnMapping(ctx context.Context, plan []change.Change, table change.TablePath, b backend.UCBackend, op, column string) diag.Diagnostics {
+	setToName, unset, livePath := scanColumnMappingPlan(plan, table)
+	if setToName {
+		return nil
 	}
 
 	var diags diag.Diagnostics

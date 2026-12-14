@@ -10,6 +10,8 @@ import (
 	"github.com/ninilich/ucat/internal/pull"
 )
 
+const litCannotCombine = "cannot be combined"
+
 func s(v string) *string { return &v }
 
 func TestParseFilterErrors(t *testing.T) {
@@ -17,9 +19,9 @@ func TestParseFilterErrors(t *testing.T) {
 		"a,,b":     "empty mask",
 		" ":        "empty mask",
 		"*":        "lone *",
-		"all,x":    "cannot be combined",
-		"none,x":   "cannot be combined",
-		"x,none":   "cannot be combined",
+		"all,x":    litCannotCombine,
+		"none,x":   litCannotCombine,
+		"x,none":   litCannotCombine,
 		"a*b":      "only allowed at the end",
 		"x,a*b,y*": "only allowed at the end",
 	}
@@ -41,10 +43,10 @@ func TestFilterSelect(t *testing.T) {
 	assert.Equal(t, map[string]*string{litOwner: s("a")}, f.Select(props), "exact mask does not take a longer key")
 
 	f, _ = pull.ParseFilter("owner*, quality.*, owner")
-	assert.Equal(t, map[string]*string{"owner": s("a"), "owner.team": s("b"), "quality.x": s("c")}, f.Select(props))
+	assert.Equal(t, map[string]*string{litOwner: s("a"), litOwnerTeam: s("b"), litQualityX: s("c")}, f.Select(props))
 
 	f, _ = pull.ParseFilter("all")
-	assert.Equal(t, map[string]*string{"owner": s("a"), "owner.team": s("b"), "quality.x": s("c"), "delta.minReaderVersion": s("1")}, f.Select(props))
+	assert.Equal(t, map[string]*string{"owner": s("a"), litOwnerTeam: s("b"), litQualityX: s("c"), "delta.minReaderVersion": s("1")}, f.Select(props))
 	assert.Nil(t, f.Select(nil))
 
 	f, _ = pull.ParseFilter("none")
@@ -56,7 +58,7 @@ func TestFilterSelect(t *testing.T) {
 	}
 
 	f = pull.FilterFromList([]string{"owner*", "quality.*"})
-	assert.Equal(t, map[string]*string{"owner": s("a"), "owner.team": s("b"), "quality.x": s("c")}, f.Select(props))
+	assert.Equal(t, map[string]*string{"owner": s("a"), litOwnerTeam: s("b"), litQualityX: s("c")}, f.Select(props))
 	assert.Nil(t, pull.FilterFromList(nil).Select(props), "no list writes nothing")
 }
 

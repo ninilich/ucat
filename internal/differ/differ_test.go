@@ -41,7 +41,7 @@ func TestDiff_addColumn(t *testing.T) {
 		for _, n := range names {
 			c := config.Column{Name: n, Type: typINT}
 			if n == "renamed" {
-				c.RenameFrom = "old"
+				c.RenameFrom = litOld
 			}
 			cs = append(cs, c)
 		}
@@ -339,7 +339,7 @@ func TestAbsentNullWarnings(t *testing.T) {
 	}
 	tbl := func(props map[string]*string, mod func(*config.Table)) config.Table {
 		d := makeTable("orders", "silver")
-		d.SourceFile = "tables/silver/orders.yml"
+		d.SourceFile = litOrdersFile
 		d.TblProperties = props
 		if mod != nil {
 			mod(&d)
@@ -375,12 +375,12 @@ func TestAbsentNullWarnings(t *testing.T) {
 		{"system keys skipped, other keys listed", []config.Table{tbl(nul(litClusterByAuto, "z"), nil)}, []*backend.LiveTable{live(nil)},
 			[]string{`table "silver.orders": tblproperties z: null` + wantTail}},
 		{"rename_from checked against the old name, absent",
-			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = "orders_v2"; d.RenameFrom = "orders" })}, []*backend.LiveTable{live(nil)},
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{live(nil)},
 			[]string{`table "silver.orders_v2": tblproperties a: null` + wantTail}},
 		{"rename_from checked against the old name, present",
-			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = "orders_v2"; d.RenameFrom = "orders" })}, []*backend.LiveTable{live(map[string]string{"a": "1"})}, nil},
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{live(map[string]string{"a": "1"})}, nil},
 		{"rename_from foreign",
-			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = "orders_v2"; d.RenameFrom = "orders" })}, []*backend.LiveTable{foreign}, nil},
+			[]config.Table{tbl(nul("a"), func(d *config.Table) { d.Name = litOrdersV2; d.RenameFrom = litOrders })}, []*backend.LiveTable{foreign}, nil},
 		{"table without warning before one with",
 			[]config.Table{func() config.Table {
 				d := makeTable("items", "silver")
