@@ -144,6 +144,7 @@ func TestInterrupt_Apply_JSON(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"schema_version": float64(1), "total": float64(3), "applied": float64(1),
 		"failed": nil, "skipped": float64(2), "aborted": "interrupted",
+		"scope": map[string]any{"tables": nil, "unmatched": []any{}},
 	}, got)
 	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 1/3; 2 steps not applied\n"), "stderr=%q", stderr)
 }
@@ -168,6 +169,7 @@ func TestInterrupt_Apply_JSON_BeforeFirstStep(t *testing.T) {
 	assert.Nil(t, res.Failed)
 	assert.Equal(t, 3, res.Skipped)
 	assert.Equal(t, "interrupted", res.Aborted)
+	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout))
 }
 
 // Reading the live state is cut by the cancel: no panic, the same error and the same code for plan.

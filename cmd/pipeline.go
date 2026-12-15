@@ -12,6 +12,7 @@ import (
 	"github.com/ninilich/ucat/internal/diag"
 	"github.com/ninilich/ucat/internal/differ"
 	"github.com/ninilich/ucat/internal/live"
+	"github.com/ninilich/ucat/internal/output"
 	"github.com/ninilich/ucat/internal/planner"
 	"github.com/ninilich/ucat/internal/preflight"
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ type pipelineResult struct {
 	resolved config.ResolvedConfig
 	plan     []change.Change
 	backend  backend.UCBackend
+	scope    output.Scope // what --schema/--table picked, for --json
 }
 
 // loadedConfig holds the result of loadConfig.
@@ -156,7 +158,7 @@ func (a *app) runPipeline(ctx context.Context, cmd *cobra.Command) (*pipelineRes
 		return nil, err
 	}
 
-	resolved, b, err := a.prepare(cmd)
+	resolved, scope, b, err := a.prepare(cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +179,7 @@ func (a *app) runPipeline(ctx context.Context, cmd *cobra.Command) (*pipelineRes
 	if err != nil {
 		return nil, interrupted(ctx, "preflight checks", err)
 	}
-	return &pipelineResult{resolved: resolved, plan: plan, backend: b}, nil
+	return &pipelineResult{resolved: resolved, plan: plan, backend: b, scope: scope}, nil
 }
 
 // interrupted turns the failure of a stage into the interrupt error when ctx was canceled (Ctrl+C,
@@ -192,25 +194,29 @@ func interrupted(ctx context.Context, stage string, err error) error {
 
 // prepare loads and locally validates the project, applies the --schema/--table selectors, then
 // connects to the target. The whole project is validated, the selectors only narrow the tables that
-// are diffed; a selector that names nothing fails here, before the backend is created.
-func (a *app) prepare(cmd *cobra.Command) (config.ResolvedConfig, backend.UCBackend, error) {
+// are diffed; a selector that names nothing fails here, before the backend is created. It also returns
+// the scope of the selection for --json.
+func (a *app) prepare(cmd *cobra.Command) (config.ResolvedConfig, output.Scope, backend.UCBackend, error) {
 	loaded, err := a.loadConfig(cmd, loadTables)
 	if err != nil {
-		return config.ResolvedConfig{}, nil, err
+		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
 	if err = validateLocal(cmd, loaded.resolved); err != nil {
-		return config.ResolvedConfig{}, nil, err
+		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
 	resolved := loaded.resolved
-	resolved.Tables, err = selector{schemas: a.selSchemas, tables: a.selTables}.selectTables(resolved.Tables)
+	sel := selector{schemas: a.selSchemas, tables: a.selTables}
+	picked, err := sel.selectTables(resolved.Tables)
 	if err != nil {
-		return config.ResolvedConfig{}, nil, err
+		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
+	scope := sel.scope(picked)
+	resolved.Tables = picked
 	b, err := a.connect(resolved)
 	if err != nil {
-		return config.ResolvedConfig{}, nil, err
+		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
-	return resolved, b, nil
+	return resolved, scope, b, nil
 }
 
 // diffAll diffs every schema (liveTables[i] belongs to refs[i]) and returns the changes in schema order.

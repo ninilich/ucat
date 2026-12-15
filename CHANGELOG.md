@@ -4,6 +4,17 @@ What is new in each version of ucat, for users. The text of each version is also
 [GitHub release](https://github.com/ninilich/ucat/releases). This file lists product features and notable behaviour
 changes, not every fix.
 
+## 1.3.0
+
+What a `plan` or `apply` run compared is now part of its JSON output.
+
+### What changed
+
+- **A new field `scope` in `plan --json` and `apply --json`.** It says what was compared: `tables` is `null` for the
+  whole project, or the list of tables picked by `--schema` and `--table` (`catalog`, `schema`, `table`, `file`);
+  `unmatched` is a list reserved for files without a table and is empty for now. `schema_version` stays 1; existing
+  fields are unchanged.
+
 ## 1.2.0
 
 Where a new column goes, a shorter list of properties for `pull`, and a clearer error for a name that is already taken.

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ninilich/ucat/internal/config"
+	"github.com/ninilich/ucat/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -58,6 +59,19 @@ func (s selector) selectTables(tables []config.Table) ([]config.Table, error) {
 		}
 	}
 	return picked, nil
+}
+
+// scope describes the selection for --json: nil Tables (JSON null, the whole project) when the selector is
+// not active, otherwise the picked tables in the given (project) order, with UC names and the YAML file.
+func (s selector) scope(picked []config.Table) output.Scope {
+	if !s.active() {
+		return output.Scope{}
+	}
+	tables := make([]output.ScopeTable, 0, len(picked))
+	for _, t := range picked {
+		tables = append(tables, output.ScopeTable{Catalog: t.ResolvedCatalog, Schema: t.ResolvedSchema, Table: t.Name, File: t.SourceFile})
+	}
+	return output.Scope{Tables: tables}
 }
 
 // matches reports whether the table is picked by any of the selectors.

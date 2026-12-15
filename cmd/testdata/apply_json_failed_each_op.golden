@@ -17,7 +17,11 @@ step 1 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 12
+  "skipped": 12,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 2 fails:
 {
@@ -39,7 +43,11 @@ step 2 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 11
+  "skipped": 11,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 3 fails:
 {
@@ -60,7 +68,11 @@ step 3 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 10
+  "skipped": 10,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 4 fails:
 {
@@ -81,7 +93,11 @@ step 4 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 9
+  "skipped": 9,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 5 fails:
 {
@@ -104,7 +120,11 @@ step 5 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 8
+  "skipped": 8,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 6 fails:
 {
@@ -127,7 +147,11 @@ step 6 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 7
+  "skipped": 7,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 7 fails:
 {
@@ -150,7 +174,11 @@ step 7 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 6
+  "skipped": 6,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 8 fails:
 {
@@ -173,7 +201,11 @@ step 8 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 5
+  "skipped": 5,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 9 fails:
 {
@@ -195,7 +227,11 @@ step 9 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 4
+  "skipped": 4,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 10 fails:
 {
@@ -216,7 +252,11 @@ step 10 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 3
+  "skipped": 3,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 11 fails:
 {
@@ -237,7 +277,11 @@ step 11 fails:
     "destructive": false,
     "error": "statement FAILED: boom"
   },
-  "skipped": 2
+  "skipped": 2,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 12 fails:
 {
@@ -258,7 +302,11 @@ step 12 fails:
     "destructive": true,
     "error": "statement FAILED: boom"
   },
-  "skipped": 1
+  "skipped": 1,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }
 step 13 fails:
 {
@@ -280,5 +328,9 @@ step 13 fails:
     "destructive": true,
     "error": "statement FAILED: boom"
   },
-  "skipped": 0
+  "skipped": 0,
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }

@@ -259,7 +259,7 @@ func TestPrintJSON_RenameTable(t *testing.T) {
 	plan := planOf(t, []change.Change{renameTbl(old, "new_name"), addCol(tp("sch", "new_name"), "c")})
 
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, plan))
+	require.NoError(t, output.PrintJSON(&buf, plan, output.Scope{}))
 	var res struct {
 		Changes []struct {
 			Op           string `json:"op"`

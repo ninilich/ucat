@@ -18,8 +18,9 @@ func (a *app) newApplyCmd() *cobra.Command {
 the first failed change stops the run (exit code 1). A plan with destructive changes (drop table,
 drop column) asks for "yes" first; --auto-approve skips the question. Needs -t <target>.
 Every step line shows how long the step took: "[3/12] applied in 1.6s: ...".
---json prints the result on stdout (schema_version 1: total, applied, failed, skipped, and "aborted" when
-the run stopped before its end for a reason other than a failed change); the plan, the progress and the
+--json prints the result on stdout (schema_version 1: total, applied, failed, skipped, "aborted" when
+the run stopped before its end for a reason other than a failed change, and scope: the tables the
+selection picked, null for the whole project); the plan, the progress and the
 prompt go to stderr.
 
 --schema <name> and --table <schema.table | table> limit the run to some tables: only their changes are
@@ -60,7 +61,7 @@ func (a *app) runApply(cmd *cobra.Command, _ []string) error {
 	}
 
 	if len(result.plan) == 0 {
-		return a.applyNothing(cmd, w)
+		return a.applyNothing(cmd, w, result.scope)
 	}
 
 	// Every change is executed as SQL: fail before the prompt and before anything is applied.
@@ -71,13 +72,13 @@ func (a *app) runApply(cmd *cobra.Command, _ []string) error {
 	output.PrintPlan(w, result.plan, a.showSQL)
 
 	res, err := executor.Execute(ctx, result.plan, result.backend, executor.ExecOpts{AutoApprove: a.autoApprove, Now: a.now}, cmd.InOrStdin(), w)
-	return a.reportApply(cmd, w, res, err)
+	return a.reportApply(cmd, w, res, err, result.scope)
 }
 
 // applyNothing reports an empty plan: the result JSON on stdout, or the "no changes" line on w.
-func (a *app) applyNothing(cmd *cobra.Command, w io.Writer) error {
+func (a *app) applyNothing(cmd *cobra.Command, w io.Writer, scope output.Scope) error {
 	if a.jsonOutput {
-		return output.PrintApplyJSON(cmd.OutOrStdout(), executor.Result{})
+		return output.PrintApplyJSON(cmd.OutOrStdout(), executor.Result{}, scope)
 	}
 	output.NoChanges(w)
 	return nil
@@ -85,9 +86,9 @@ func (a *app) applyNothing(cmd *cobra.Command, w io.Writer) error {
 
 // reportApply turns the result of executor.Execute into the command result: the JSON on stdout
 // (--json), the exit code and the closing line.
-func (a *app) reportApply(cmd *cobra.Command, w io.Writer, res executor.Result, err error) error {
+func (a *app) reportApply(cmd *cobra.Command, w io.Writer, res executor.Result, err error, scope output.Scope) error {
 	if a.jsonOutput {
-		if jerr := output.PrintApplyJSON(cmd.OutOrStdout(), res); jerr != nil && err == nil {
+		if jerr := output.PrintApplyJSON(cmd.OutOrStdout(), res, scope); jerr != nil && err == nil {
 			return jerr
 		}
 	}

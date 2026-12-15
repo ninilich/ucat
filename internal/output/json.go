@@ -12,13 +12,14 @@ import (
 // SchemaVersion is the version of the --json contract of plan and apply, the value of the
 // "schema_version" field. Within one version fields are only added and "op" gains new values: a
 // consumer must ignore what it does not know. Removing or renaming a field, or changing its meaning,
-// is a new version.
+// is a new version. Both documents end with "scope": what the run compared (see Scope).
 const SchemaVersion = 1
 
 type jsonOutput struct {
 	SchemaVersion int          `json:"schema_version"`
 	Summary       jsonSummary  `json:"summary"`
 	Changes       []jsonChange `json:"changes"`
+	Scope         Scope        `json:"scope"`
 }
 
 type jsonSummary struct {
@@ -71,11 +72,37 @@ func newJSONChange(step int, ch change.Change) jsonChange {
 	}
 }
 
-// PrintJSON writes the plan as JSON (one line) to w.
-func PrintJSON(w io.Writer, changes []change.Change) error {
+// ScopeTable is one table of the compared selection, named as in changes[] (Unity Catalog names); File is
+// the path of its YAML file relative to the project root, with "/".
+type ScopeTable struct {
+	Catalog string `json:"catalog"`
+	Schema  string `json:"schema"`
+	Table   string `json:"table"`
+	File    string `json:"file"`
+}
+
+// Scope says what a run looked at. Tables is nil (JSON null) when the whole project was compared and a
+// non-nil slice (possibly empty, JSON []) when the selection was narrowed. Unmatched is always printed as
+// an array. The zero value means the whole project.
+type Scope struct {
+	Tables    []ScopeTable `json:"tables"`
+	Unmatched []string     `json:"unmatched"`
+}
+
+// normalized returns s with Unmatched set to an empty array instead of null; Tables is left as it is.
+func (s Scope) normalized() Scope {
+	if s.Unmatched == nil {
+		s.Unmatched = []string{}
+	}
+	return s
+}
+
+// PrintJSON writes the plan and the scope of the run as JSON (one line) to w.
+func PrintJSON(w io.Writer, changes []change.Change, scope Scope) error {
 	out := jsonOutput{
 		SchemaVersion: SchemaVersion,
 		Changes:       make([]jsonChange, 0, len(changes)),
+		Scope:         scope.normalized(),
 	}
 
 	for i, ch := range changes {
@@ -97,6 +124,7 @@ func PrintJSON(w io.Writer, changes []change.Change) error {
 // stopped the apply (null when none did). A declined or unreadable confirmation skips everything, fails
 // nothing and sets Aborted ("declined" or "input_error"); an interrupt (Ctrl+C, SIGTERM) sets Aborted
 // "interrupted" and skips the steps that were not started; the field is absent in every other result.
+// Scope is always the last field.
 type applyJSON struct {
 	SchemaVersion int           `json:"schema_version"`
 	Total         int           `json:"total"`
@@ -104,6 +132,7 @@ type applyJSON struct {
 	Failed        *failedChange `json:"failed"`
 	Skipped       int           `json:"skipped"`
 	Aborted       string        `json:"aborted,omitempty"` // "declined", "input_error" or "interrupted": see above
+	Scope         Scope         `json:"scope"`
 }
 
 // failedChange is the failed change in the form of the plan plus the reason.
@@ -112,14 +141,15 @@ type failedChange struct {
 	Error string `json:"error"`
 }
 
-// PrintApplyJSON writes the apply result as JSON (one line) to w.
-func PrintApplyJSON(w io.Writer, res executor.Result) error {
+// PrintApplyJSON writes the apply result and the scope of the run as JSON (one line) to w.
+func PrintApplyJSON(w io.Writer, res executor.Result, scope Scope) error {
 	out := applyJSON{
 		SchemaVersion: SchemaVersion,
 		Total:         res.Total,
 		Applied:       res.Applied,
 		Skipped:       res.Skipped,
 		Aborted:       res.Aborted,
+		Scope:         scope.normalized(),
 	}
 	if f := res.Failed; f != nil {
 		out.Failed = &failedChange{jsonChange: newJSONChange(f.Step, f.Change), Error: f.Err.Error()}

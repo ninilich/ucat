@@ -75,7 +75,8 @@ The summary line counts `add` (create table), `destroy` (drop table, drop column
 matches nothing fails before Unity Catalog is read and lists what is available. Only the selected tables are compared
 and changed, but ucat reads from Unity Catalog every managed table of each schema that has a selected table (one list
 call per schema); schemas without a selected table are not read. A table with `drop: true` is selected like any other.
-A rename is selected by the new name. A live table that is not in the YAML is never touched.
+A rename is selected by the new name. A live table that is not in the YAML is never touched. With `--json` the selection
+is listed in `scope`.
 
 ## apply
 
@@ -191,7 +192,8 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
       "sql": "ALTER TABLE `dev`.`silver`.`orders` ADD COLUMN `discount` DOUBLE",
       "destructive": false
     }
-  ]
+  ],
+  "scope": {"tables": null, "unmatched": []}
 }
 ```
 
@@ -207,9 +209,21 @@ When planning fails, no JSON is printed and the exit code is 1.
 `apply --json`:
 
 ```json
-{"schema_version": 1, "total": 4, "applied": 1, "failed": null, "skipped": 3, "aborted": "interrupted"}
+{"schema_version": 1, "total": 4, "applied": 1, "failed": null, "skipped": 3, "aborted": "interrupted", "scope": {"tables": null, "unmatched": []}}
 ```
 
 `failed` is `null` or the change as in the plan plus `error`. `aborted` appears only when the run stopped without a failed
 change: `declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. The plan,
-the progress and the prompt go to stderr.
+the progress and the prompt go to stderr. `apply` without `warehouse_id` prints no JSON either.
+
+`scope` says what was compared, and it is the last field of both documents. `tables` is `null` when the whole project was
+compared. When `--schema` or `--table` is given, it is the list of the selected tables, each with `catalog`, `schema`,
+`table` (names in Unity Catalog, as in `changes`) and `file` (the path of the table file, relative to the project root,
+with `/`). The list follows the order of the files of the project, not the order of the flags and not the order of
+`changes`: match by name, not by position. A selected table is in the list even when it has no changes. `unmatched` is
+always an array, reserved for lists of files; it is empty for now. For the same selection `scope` is the same in
+`plan --json` and `apply --json`:
+
+```json
+"scope": {"tables": [{"catalog": "dev", "schema": "silver", "table": "orders", "file": "tables/silver/orders.yml"}], "unmatched": []}
+```

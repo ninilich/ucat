@@ -18,7 +18,8 @@ tables are not planned. Both may be repeated.
 Exit code: 0 on success, 1 on error, 130 when interrupted by Ctrl+C or SIGTERM (nothing is changed).
 With --detailed-exitcode: 0 = no changes, 2 = changes present.
 --json prints one JSON document on stdout (schema_version 1: summary and changes with op, step,
-catalog, schema, table, path, description, sql, destructive); warnings go to stderr.`,
+catalog, schema, table, path, description, sql, destructive, and scope: the tables picked by --schema and
+--table, null for the whole project); warnings go to stderr.`,
 		Example: `  ucat plan -t dev
   ucat plan -t prod --show-sql
   ucat plan -t prod --schema silver
@@ -49,7 +50,7 @@ func (a *app) runPlan(cmd *cobra.Command, _ []string) error {
 	}
 
 	if a.jsonOutput {
-		if err := output.PrintJSON(w, result.plan); err != nil {
+		if err := output.PrintJSON(w, result.plan, result.scope); err != nil {
 			return err
 		}
 	} else {

@@ -3,6 +3,8 @@ package cmd
 // selector_test.go covers the --schema / --table selectors of plan and apply.
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +13,7 @@ import (
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/backend/backendtest"
 	"github.com/ninilich/ucat/internal/config"
+	"github.com/ninilich/ucat/internal/output"
 )
 
 const (
@@ -21,7 +24,10 @@ const (
 	selSilverOrders    = "silver.orders"
 )
 
-func tbl(schema, name string) config.Table { return config.Table{Schema: schema, Name: name} }
+// tbl is a table of the project: the UC schema is "<schema>_uc" and the file is tables/<schema>/<name>.yml.
+func tbl(schema, name string) config.Table {
+	return config.Table{Schema: schema, Name: name, ResolvedCatalog: litDev, ResolvedSchema: schema + "_uc", SourceFile: "tables/" + schema + "/" + name + ".yml"}
+}
 
 func names(tables []config.Table) []string {
 	out := make([]string, len(tables))
@@ -56,6 +62,19 @@ func TestSelector_SelectTables(t *testing.T) {
 			got, err := tc.sel.selectTables(selectorTables)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, names(got))
+
+			// the scope of the selection: nil Tables (null) without a selector, else the picked tables in the same order
+			scope := tc.sel.scope(got)
+			assert.Empty(t, scope.Unmatched)
+			if !tc.sel.active() {
+				assert.Nil(t, scope.Tables, "no selector is the whole project: null, not []")
+				return
+			}
+			require.NotNil(t, scope.Tables)
+			require.Len(t, scope.Tables, len(got))
+			for i, g := range got {
+				assert.Equal(t, output.ScopeTable{Catalog: litDev, Schema: g.Schema + "_uc", Table: g.Name, File: "tables/" + g.Schema + "/" + g.Name + ".yml"}, scope.Tables[i])
+			}
 		})
 	}
 }
@@ -144,6 +163,42 @@ func TestSelector_Plan_JSONSummaryIsOfTheSelection(t *testing.T) {
 	assert.Zero(t, plan.Summary.Change)
 	assert.Zero(t, plan.Summary.Destroy)
 	assert.Len(t, plan.Changes, 2)
+
+	// scope: the two tables in the order of the project (gold before silver), whatever the order of the flags
+	const want = `{"tables":[` +
+		`{"catalog":"dev","schema":"gold","table":"orders","file":"tables/gold/orders.yml"},` +
+		`{"catalog":"dev","schema":"silver","table":"customers","file":"tables/silver/customers.yml"}],"unmatched":[]}`
+	assert.Equal(t, want, scopeOf(t, stdout))
+	reversed, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, selSilverCustomers, flagTable, selGoldOrders, flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, want, scopeOf(t, reversed), "the order of the flags does not change the scope")
+
+	// apply with the same selection reports the same scope block, byte for byte
+	applied, _, err := executeCmdSplit(cmdApply, "-t", litDev, flagAutoApprove, flagTable, selSilverCustomers, flagTable, selGoldOrders, flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, want, scopeOf(t, applied))
+
+	// the whole project (no selector) is null; --schema picks its tables, in the case of the project
+	all, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, scopeAllJSON, scopeOf(t, all))
+	bySchema, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagSchema, "SILVER", flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, `{"tables":[`+
+		`{"catalog":"dev","schema":"silver","table":"customers","file":"tables/silver/customers.yml"},`+
+		`{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":[]}`, scopeOf(t, bySchema))
+
+	// a bare table name picks it in every schema, once each; a union with --schema has no duplicates
+	bare, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, litOrders, flagSchema, litSilver, flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, 3, strings.Count(scopeOf(t, bare), `"table"`), "gold.orders, silver.customers, silver.orders")
+
+	// UC names: a schema with another uc_name is named so in scope, as in changes; the file does not follow uc_name
+	require.NoError(t, os.WriteFile(pathCatalogMain, []byte("name: main\nuc_name: dev\nschemas:\n  silver:\n    uc_name: silver_uc\n  gold:\n    uc_name: gold\n"), 0o644))
+	renamed, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, selSilverCustomers, flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"silver_uc","table":"customers","file":"tables/silver/customers.yml"}],"unmatched":[]}`, scopeOf(t, renamed))
+	assert.Contains(t, renamed, `"schema":"silver_uc","table":"customers","path":"dev.silver_uc.customers"`, "the same names as in changes")
 }
 
 func TestSelector_Plan_DetailedExitcodeIgnoresOtherTables(t *testing.T) {
@@ -189,6 +244,7 @@ func TestSelector_Apply_JSONTotalsAreOfTheSelection(t *testing.T) {
 	assert.Equal(t, 1, res.Applied)
 	assert.Zero(t, res.Skipped)
 	assert.Empty(t, res.Aborted)
+	assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"gold","table":"events","file":"tables/gold/events.yml"}],"unmatched":[]}`, scopeOf(t, stdout))
 }
 
 // A table with drop: true is a table of the YAML like any other: it is selected by name, and
@@ -225,6 +281,22 @@ func TestSelector_DropTrueTables(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`gold`.`old`"}, b.sqls)
 	})
+	t.Run("a drop: true table is in the scope, with or without a live counterpart", func(t *testing.T) {
+		setup(t)
+		stdout, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, "gold.old", flagTable, "silver.legacy", flagJSON)
+		require.NoError(t, err)
+		assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"gold","table":"old","file":"tables/gold/old.yml"},`+
+			`{"catalog":"dev","schema":"silver","table":"legacy","file":"tables/silver/legacy.yml"}],"unmatched":[]}`, scopeOf(t, stdout))
+
+		// already dropped in UC: no change, the table stays in the scope
+		b := newSpy(nil)
+		b.SetFixture(goldRef, []*backend.LiveTable{})
+		useSpy(t, b)
+		stdout, _, err = executeCmdSplit(cmdPlan, "-t", litDev, flagTable, "gold.old", flagJSON)
+		require.NoError(t, err)
+		assert.Contains(t, stdout, `"changes":[]`)
+		assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"gold","table":"old","file":"tables/gold/old.yml"}],"unmatched":[]}`, scopeOf(t, stdout))
+	})
 	t.Run("another table of the schema is selected: no drop, no prompt", func(t *testing.T) {
 		b := setup(t)
 		useStdin(t, "") // a prompt would fail with "no input"
@@ -233,6 +305,12 @@ func TestSelector_DropTrueTables(t *testing.T) {
 		assert.Empty(t, b.sqls)
 		assert.Contains(t, stdout, "No changes")
 		assert.NotContains(t, stdout+stderr, "Type 'yes'")
+
+		// --json: no changes, and the selected table is still in the scope
+		jsonOut, _, err := executeCmdSplit(cmdApply, "-t", litDev, flagTable, selSilverOrders, flagJSON)
+		require.NoError(t, err)
+		assert.Contains(t, jsonOut, `"total":0,`)
+		assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":[]}`, scopeOf(t, jsonOut))
 	})
 	t.Run("plan with the other schema shows no destroy", func(t *testing.T) {
 		setup(t)
@@ -256,6 +334,11 @@ func TestSelector_RenameFromUsesNewName(t *testing.T) {
 	stdout, stderr, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, "silver.orders_v2")
 	require.NoError(t, err, stderr)
 	assert.Contains(t, stdout, "rename table")
+
+	jsonOut, _, err := executeCmdSplit(cmdPlan, "-t", litDev, flagTable, "silver.orders_v2", flagJSON)
+	require.NoError(t, err)
+	assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"silver","table":"orders_v2","file":"tables/silver/orders.yml"}],"unmatched":[]}`,
+		scopeOf(t, jsonOut), "the new name, the file of the table")
 
 	_, _, err = executeCmdSplit(cmdPlan, "-t", litDev, flagTable, selSilverOrders)
 	require.Error(t, err)

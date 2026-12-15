@@ -16,6 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// scopeAllJSON is the scope block of a run without --schema/--table: the whole project.
+const scopeAllJSON = `{"tables":null,"unmatched":[]}`
+
+// scopeOf returns the raw text of the scope block of a one-line plan/apply JSON, and checks that scope is
+// the last field (the document ends with the block and the closing brace). Raw text, because a decoder
+// reads null and [] alike.
+func scopeOf(t *testing.T, stdout string) string {
+	t.Helper()
+	const key = `,"scope":`
+	i := strings.LastIndex(stdout, key)
+	require.GreaterOrEqual(t, i, 0, "no scope in %q", stdout)
+	require.True(t, strings.HasSuffix(stdout, "}\n"), "stdout=%q", stdout)
+	return strings.TrimSuffix(stdout[i+len(key):], "}\n")
+}
+
 var jsonSilverRef = backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}
 
 type planJSON struct {
@@ -61,6 +76,8 @@ func TestPlanJSON_EmptyPlan_ValidJSON(t *testing.T) {
 	var p planJSON
 	decodeSingleJSON(t, stdout, &p)
 	assert.Contains(t, stdout, `"changes":[]`, "changes must be an empty array, not null")
+	assert.Contains(t, stdout, `"changes":[],"scope":{"tables":null,"unmatched":[]}}`+"\n", "no selector: scope.tables is null, not []")
+	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout))
 	assert.Equal(t, 0, p.Summary.Add+p.Summary.Change+p.Summary.Destroy)
 	assert.NotContains(t, stdout, "No changes")
 }
@@ -167,7 +184,7 @@ func TestApplyJSON_Success_StdoutOnlyJSON(t *testing.T) {
 	var r applyJSON
 	decodeSingleJSON(t, stdout, &r)
 	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 3, Applied: 3}, r)
-	assert.Equal(t, `{"schema_version":1,"total":3,"applied":3,"failed":null,"skipped":0}`+"\n", stdout)
+	assert.Equal(t, `{"schema_version":1,"total":3,"applied":3,"failed":null,"skipped":0,"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
 	assert.NotContains(t, stdout, "Apply complete")
 	assert.NotContains(t, stdout, "[1/3]")
 	assert.Contains(t, stderr, "[1/3] applied")
@@ -202,6 +219,8 @@ func TestApplyJSON_FailureOnSecond(t *testing.T) {
 	assert.Contains(t, stderr, "[1/3] applied")
 	assert.Contains(t, stderr, "apply failed after 1/3")
 	assert.NotContains(t, stdout, "[1/3]")
+	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout), "scope after a failed step; skipped is before it")
+	assert.Contains(t, stdout, `"skipped":1,"scope":`)
 }
 
 func TestApplyJSON_DeclinedPrompt(t *testing.T) {
@@ -216,7 +235,7 @@ func TestApplyJSON_DeclinedPrompt(t *testing.T) {
 	var r applyJSON
 	decodeSingleJSON(t, stdout, &r)
 	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 2, Skipped: 2, Aborted: "declined"}, r, "declined: nothing applied, no failed step, everything skipped")
-	assert.Contains(t, stdout, `"skipped":2,"aborted":"declined"}`)
+	assert.Contains(t, stdout, `"skipped":2,"aborted":"declined","scope":{"tables":null,"unmatched":[]}}`+"\n")
 	assert.Contains(t, stderr, "apply cancelled", "the reason is on stderr, once")
 	assert.Contains(t, stderr, "destructive", "prompt must go to stderr")
 	assert.NotContains(t, stdout, "destructive changes")
@@ -229,13 +248,22 @@ func TestApplyJSON_EmptyPlan(t *testing.T) {
 
 	stdout, _, err := executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve")
 	require.NoError(t, err)
-	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"failed":null,"skipped":0}`+"\n", stdout)
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"failed":null,"skipped":0,"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
+
+	// a selected table without changes is still in the scope
+	stdout, _, err = executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve", flagTable, litOrders)
+	require.NoError(t, err)
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"failed":null,"skipped":0,`+
+		`"scope":{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":[]}}`+"\n", stdout)
 }
 
 // --- errors before executor: stdout stays empty, exit 1 ---
 
 func TestJSON_ErrorsBeforeExecutor_StdoutEmpty(t *testing.T) {
-	for _, args := range [][]string{{cmdPlan, "-t", "nope", flagJSON}, {cmdApply, "-t", "nope", flagJSON, flagAutoApprove}} {
+	for _, args := range [][]string{
+		{cmdPlan, "-t", "nope", flagJSON}, {cmdApply, "-t", "nope", flagJSON, flagAutoApprove},
+		{cmdPlan, "-t", litDev, flagJSON, flagTable, litNope}, {cmdApply, "-t", litDev, flagJSON, flagAutoApprove, flagSchema, litNope},
+	} {
 		t.Run(args[0], func(t *testing.T) {
 			setupPlanProject(t)
 			useBackend(t, upToDateMock())
