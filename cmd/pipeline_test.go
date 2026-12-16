@@ -254,6 +254,28 @@ func TestPipeline_WarningOrderDeterministic(t *testing.T) {
 		require.Equal(t, 3, strings.Count(out, "drop: true but table not in UC"), "run %d: %s", i, out)
 		assertOrdered(t, out, "run "+fmt.Sprint(i), "bronze/old.yml", "gold/old.yml", "silver/old.yml")
 	}
+
+	// --files-from adds its own messages in a fixed order: the warnings of loading, the global file, the files
+	// without a table in list order (not sorted), the summary line, and only then what reading UC brings
+	writeFile(t, filepath.Join(tmpDir, "tables", "silver", "ignored.yaml"), "name: x\n")
+	const list = "tables/silver/zzz.yml\ncatalogs/main.yml\ntables/bronze/aaa.yml\nucat.yml\n"
+	for i := 0; i < 10; i++ {
+		rb := newReverseOrderBackend()
+		for _, s := range sortedSchemas {
+			rb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
+		}
+		useBackend(t, rb)
+		_, stderr, err := runFilesFrom(t, list, cmdPlan, "-t", litDev)
+		require.NoError(t, err, "run %d: %s", i, stderr)
+		assertOrdered(t, stderr, "files-from run "+fmt.Sprint(i),
+			"file(s) are ignored",
+			"warning: catalogs/main.yml is in the file list: comparing the whole project",
+			"warning: tables/silver/zzz.yml is in the file list but defines no table",
+			"warning: tables/bronze/aaa.yml is in the file list but defines no table",
+			"--files-from: comparing all 6 tables",
+			"bronze/old.yml", "gold/old.yml", "silver/old.yml")
+		assert.Equal(t, 1, strings.Count(stderr, "is in the file list: comparing the whole project"), "ucat.yml is the second global file: no second warning")
+	}
 }
 
 // assertOrdered asserts every needle occurs in out, in the given order.

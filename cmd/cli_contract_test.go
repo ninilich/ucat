@@ -152,6 +152,7 @@ var flagOwners = map[string][]string{
 	"tblproperties":     {cmdPull},
 	litSchema:           {cmdPlan, cmdApply, cmdPull, cmdDrop},
 	litTable:            {cmdPlan, cmdApply, cmdDrop},
+	litFilesFrom:        {cmdPlan, cmdApply},
 }
 
 var allCommands = []string{cmdPlan, cmdApply, cmdValidate, cmdPull, cmdDrop, cmdInit, litVersion}
@@ -235,6 +236,12 @@ func TestCLIContract_LocalFlagsUnknownOnOtherCommands(t *testing.T) {
 		"pull --detailed-exitcode":  {cmdPull, "-t", litDev, flagDetailedExitcode},
 		"validate --force":          {cmdValidate, flagForce},
 		"version --schema":          {litVersion, flagSchema, "x"},
+		"validate --files-from":     {cmdValidate, argFilesFrom, "x"},
+		"validate -t --files-from":  {cmdValidate, "-t", litDev, argFilesFrom, "-"},
+		"pull --files-from":         {cmdPull, "-t", litDev, argFilesFrom, "x"},
+		"drop --files-from":         {cmdDrop, "-t", litDev, argFilesFrom, "x"},
+		"init --files-from":         {cmdInit, argFilesFrom, "x"},
+		"version --files-from":      {litVersion, argFilesFrom, "x"},
 		"init --force":              {cmdInit, flagForce},
 	}
 	for name, args := range cases {
@@ -251,7 +258,7 @@ func TestCLIContract_LocalFlagsUnknownOnOtherCommands(t *testing.T) {
 func TestCLIContract_FlagDefaults(t *testing.T) {
 	defaults := map[string]string{
 		litTarget: "", flagNameAutoApprove: litFalse, flagNameShowSQL: litFalse, litJSON: litFalse,
-		"detailed-exitcode": litFalse, litForce: litFalse, litCatalog: "", "tblproperties": "", litSchema: "", litTable: "",
+		"detailed-exitcode": litFalse, litForce: litFalse, litCatalog: "", "tblproperties": "", litSchema: "", litTable: "", litFilesFrom: "",
 	}
 	require.Len(t, defaults, len(flagOwners))
 	for flag, own := range flagOwners {
@@ -264,6 +271,10 @@ func TestCLIContract_FlagDefaults(t *testing.T) {
 					want = "[]" // the selectors of plan and apply are repeatable: a list, empty by default
 				}
 				assert.Equal(t, want, f.DefValue)
+				if flag == litFilesFrom {
+					assert.Equal(t, "string", f.Value.Type(), "one path or -, not a list: the flag is not repeatable")
+					assert.Empty(t, f.Shorthand, "--files-from has no short form")
+				}
 			})
 		}
 	}

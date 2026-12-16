@@ -25,7 +25,7 @@ LoadConfig -> ValidateLocal -> DiffSchema -> planner.Plan -> preflight.Run -> ex
 
 | Package | Role |
 |---|---|
-| `cmd` | cobra commands, flags, the pipeline for `plan` and `apply`, selectors, signals |
+| `cmd` | cobra commands, flags, the pipeline for `plan` and `apply`, selectors, file lists (`--files-from`), signals |
 | `internal/config` | Loading, strict parsing, validation, name rules, resolving catalogs and targets |
 | `internal/change` | The `Change` interface and its implementations (one per kind of change) |
 | `internal/differ` | Desired against live, type normalization, rename handling |

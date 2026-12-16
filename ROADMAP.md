@@ -9,11 +9,9 @@ Managed tables of Unity Catalog. See [Limitations](docs/limitations.md) for exac
 
 ## Next in 1.x
 
-Preparation for v2 and for large projects. Both are optional and add no change to existing files.
+Preparation for v2 and for large projects. Optional, and no change to existing files. Plan and apply of only the tables
+whose files changed (`--files-from`) is delivered in 1.3.0.
 
-- Plan and apply only the tables whose files changed (for example the files of a pull request), so a run does not
-  read every table of a large project. Planned as a list of files passed to `plan` and `apply`; the exact form is not
-  decided yet.
 - Parallel `apply`: several statements at once, with a limit you set, for large projects.
 
 ## v2

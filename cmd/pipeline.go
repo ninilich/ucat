@@ -22,8 +22,8 @@ import (
 type pipelineResult struct {
 	resolved config.ResolvedConfig
 	plan     []change.Change
-	backend  backend.UCBackend
-	scope    output.Scope // what --schema/--table picked, for --json
+	backend  backend.UCBackend // nil when --files-from selected no table (no connection was made)
+	scope    output.Scope      // what --schema/--table/--files-from picked, for --json
 }
 
 // loadedConfig holds the result of loadConfig.
@@ -157,10 +157,17 @@ func (a *app) runPipeline(ctx context.Context, cmd *cobra.Command) (*pipelineRes
 	if err := a.requireTarget(cmd); err != nil {
 		return nil, err
 	}
-
-	resolved, scope, b, err := a.prepare(cmd)
+	fl, err := a.readFileList(cmd)
 	if err != nil {
 		return nil, err
+	}
+
+	resolved, scope, b, err := a.prepare(cmd, fl)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil { // --files-from selected no table: an empty plan, UC was not touched
+		return &pipelineResult{resolved: resolved, scope: scope}, nil
 	}
 
 	desired, refs := live.GroupBySchema(resolved.Tables)
@@ -192,11 +199,12 @@ func interrupted(ctx context.Context, stage string, err error) error {
 	return &interruptedError{msg: "interrupted during " + stage}
 }
 
-// prepare loads and locally validates the project, applies the --schema/--table selectors, then
-// connects to the target. The whole project is validated, the selectors only narrow the tables that
-// are diffed; a selector that names nothing fails here, before the backend is created. It also returns
-// the scope of the selection for --json.
-func (a *app) prepare(cmd *cobra.Command) (config.ResolvedConfig, output.Scope, backend.UCBackend, error) {
+// prepare loads and locally validates the project, applies the --schema/--table selectors or the
+// --files-from list (fl, nil without the flag), then connects to the target. The whole project is
+// validated, the selection only narrows the tables that are diffed; a selector that names nothing fails
+// here, before the backend is created. It also returns the scope of the selection for --json. With a
+// --files-from list that selects no table the backend is nil: nothing is read, so there is no connection.
+func (a *app) prepare(cmd *cobra.Command, fl *fileList) (config.ResolvedConfig, output.Scope, backend.UCBackend, error) {
 	loaded, err := a.loadConfig(cmd, loadTables)
 	if err != nil {
 		return config.ResolvedConfig{}, output.Scope{}, nil, err
@@ -206,17 +214,40 @@ func (a *app) prepare(cmd *cobra.Command) (config.ResolvedConfig, output.Scope, 
 	}
 	resolved := loaded.resolved
 	sel := selector{schemas: a.selSchemas, tables: a.selTables}
+	if fl != nil {
+		if sel.files, err = listSelection(cmd, loaded, fl); err != nil {
+			return config.ResolvedConfig{}, output.Scope{}, nil, err
+		}
+	}
 	picked, err := sel.selectTables(resolved.Tables)
 	if err != nil {
 		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
 	scope := sel.scope(picked)
+	all := len(resolved.Tables)
 	resolved.Tables = picked
+	if sel.files != nil {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), sel.files.summary(len(picked), all))
+		if sel.files.nothing(len(picked)) {
+			return resolved, scope, nil, nil
+		}
+	}
 	b, err := a.connect(resolved)
 	if err != nil {
 		return config.ResolvedConfig{}, output.Scope{}, nil, err
 	}
 	return resolved, scope, b, nil
+}
+
+// listSelection builds the selection of a --files-from list and prints its warnings. The tables directory
+// must be inside the project, otherwise the paths of the list cannot be compared with it.
+func listSelection(cmd *cobra.Command, loaded *loadedConfig, fl *fileList) (*fileSelection, error) {
+	if !config.TablesDirInsideProject(loaded.project.TablesDir) {
+		return nil, fmt.Errorf("--files-from requires tables_dir inside the project (got %q)", loaded.project.TablesDir)
+	}
+	sel, diags := newFileSelection(loaded.root, config.CleanTablesDir(loaded.project.TablesDir), fl.entries, loaded.resolved.Tables)
+	printDiags(cmd.ErrOrStderr(), diags)
+	return sel, nil
 }
 
 // diffAll diffs every schema (liveTables[i] belongs to refs[i]) and returns the changes in schema order.

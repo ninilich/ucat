@@ -134,13 +134,44 @@ Two ways, both explicit:
 ## Machine-readable output
 
 `ucat plan -t prod --json` prints the plan as JSON, for a bot that comments on the pull request, and
-`ucat apply -t prod --auto-approve --json` prints the result (`applied`, `failed`, `skipped`). See
+`ucat apply -t prod --auto-approve --json` prints the result (`applied`, `failures`, `skipped`). See
 [Commands](commands.md#json-output). The contract is versioned and in 1.x only grows.
 
 ## Large projects
 
 `plan` and `pull` read one list call per schema, and their time barely grows with the number of tables. `apply` runs the
 statements one after another (about 1.6 s for a simple `CREATE TABLE` on a serverless 2X-Small warehouse), so a first
-apply of a thousand tables takes tens of minutes. Use `--schema` and `--table` to apply a part. Two `ucat` processes with
-different selectors can run in parallel (measured: about 2x with two processes and about 4x with four), with service
-principal credentials. Parallel `apply` inside ucat is planned, see the [Roadmap](../ROADMAP.md).
+apply of a thousand tables takes tens of minutes. `--schema` and `--table` apply a part by name. Two `ucat` processes
+with different selectors can run in parallel (measured: about 2x with two processes and about 4x with four), with service
+principal credentials. For a pull request, give `plan` and `apply` the list of the files it changed with `--files-from`:
+only those tables are compared and changed.
+
+Write the list to a file in a step of its own, then use the file. Name the tables directory of the project (`tables_dir`
+in `ucat.yml`, default `tables`) in the command, and keep deleted files out of the list (`--diff-filter=d`). If the name is
+wrong, the list misses the table files, and the run reports `No changes`, so keep the two in step:
+
+```bash
+# the checkout needs the history of the base branch: fetch-depth: 0 (GitHub Actions) or a full clone
+TABLES_DIR=tables   # the same as tables_dir in ucat.yml
+git diff --name-only --relative --diff-filter=d origin/main... -- "$TABLES_DIR" ucat.yml catalogs targets > changed.txt
+
+ucat plan -t dev --files-from changed.txt
+ucat apply -t dev --files-from changed.txt --auto-approve
+```
+
+The same `changed.txt` can be passed between jobs as an artifact, so the review and the apply use one list. `apply` reads
+the live state again and does not replay a plan; if a run stops in the middle, run it again with the same list. A
+change in `ucat.yml`, `catalogs/` or `targets/` in the list compares the whole project. An empty list compares nothing,
+exits with 0 and does not connect to Databricks. Only file paths are matched: a directory name such as `tables/silver` selects nothing. Names with non-ASCII characters need `git -c core.quotePath=false diff ...`.
+
+The list can also come from stdin, but then set `set -o pipefail`, otherwise a failed `git` (no `origin/main`, a shallow
+clone) gives an empty list, `No changes` and exit code 0:
+
+```bash
+set -o pipefail
+git diff --name-only --relative --diff-filter=d origin/main... | ucat apply -t dev --files-from - --auto-approve
+```
+
+`apply --files-from -` needs `--auto-approve`, because stdin carries the list. See [Commands](commands.md#file-lists).
+
+Parallel `apply` inside ucat is planned, see the [Roadmap](../ROADMAP.md).

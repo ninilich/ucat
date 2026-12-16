@@ -10,9 +10,17 @@ What a `plan` or `apply` run compared, and which steps `apply` ran, is now part 
 
 ### What changed
 
+- **`--files-from` for `plan` and `apply`.** `ucat plan -t dev --files-from changed.txt` compares only the tables whose
+  files are listed (one path per line, relative to the project root; `-` reads stdin), for example the files of a pull
+  request from `git diff --name-only --relative --diff-filter=d origin/main...`. A change in `ucat.yml`, `catalogs/` or
+  `targets/` in the list compares the whole project, with a warning. A YAML file in `tables_dir` that defines no table
+  is a warning and goes to `scope.unmatched`. An empty list compares nothing, exits with 0 and does not connect to
+  Databricks. Errors: with `--schema` or `--table`, `apply --files-from -` without `--auto-approve`, `tables_dir`
+  outside the project, a UTF-16 file, a line in quotes. Without the flag nothing changes. See
+  [Commands](docs/commands.md#file-lists) and [CI/CD](docs/ci-cd.md#large-projects).
 - **A new field `scope` in `plan --json` and `apply --json`.** It says what was compared: `tables` is `null` for the
-  whole project, or the list of tables picked by `--schema` and `--table` (`catalog`, `schema`, `table`, `file`);
-  `unmatched` is a list reserved for files without a table and is empty for now. `schema_version` stays 1; existing
+  whole project, or the list of tables picked by `--schema`, `--table` or `--files-from` (`catalog`, `schema`, `table`,
+  `file`); `unmatched` lists the files of a `--files-from` list that define no table (empty otherwise). `schema_version` stays 1; existing
   fields are unchanged.
 - **`apply --json` lists the steps in two new fields.** `applied_steps` is the list of the step numbers that were
   applied, `failures` the list of failed changes (the same objects as the old `failed`, at most one for now). Both are

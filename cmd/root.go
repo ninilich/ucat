@@ -15,6 +15,7 @@ import (
 
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/config"
+	"github.com/ninilich/ucat/internal/term"
 	"github.com/ninilich/ucat/internal/uc"
 	"github.com/spf13/cobra"
 )
@@ -29,6 +30,7 @@ type app struct {
 	goos       string                 // operating system for OS-dependent checks (pull); runtime.GOOS in production
 	getwd      func() (string, error) // working directory the project is searched from; os.Getwd in production
 	now        func() time.Time       // clock of the apply progress times; time.Now in production
+	isTTY      func(io.Reader) bool   // whether stdin is a terminal a person types into; term.IsInteractive in production
 	flags
 }
 
@@ -41,6 +43,7 @@ type flags struct {
 	pullCatalog, pullSchema, pullTblProperties string
 	detailedExitCode                           bool
 	selSchemas, selTables                      []string // --schema and --table of plan and apply
+	filesFrom                                  string   // --files-from of plan and apply
 }
 
 // addTargetFlag binds -t/--target to c; the commands that talk to a target (plan, apply, pull, drop,
@@ -66,7 +69,7 @@ func defaultBackend(host, wh string) (backend.UCBackend, error) {
 }
 
 func newApp() *app {
-	return &app{newBackend: defaultBackend, goos: runtime.GOOS, getwd: os.Getwd, now: time.Now}
+	return &app{newBackend: defaultBackend, goos: runtime.GOOS, getwd: os.Getwd, now: time.Now, isTTY: term.IsInteractive}
 }
 
 // newRootCmd builds a new command tree on every call. Flags are bound to the fields of a,

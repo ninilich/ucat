@@ -17,10 +17,12 @@ func (a *app) addSelectorFlags(c *cobra.Command) {
 	c.Flags().StringArrayVar(&a.selTables, "table", nil, "plan only this table: <schema>.<table> or <table> (logical names, any case; a bare name selects it in every schema); repeat the flag for several tables")
 }
 
-// selector is the set of tables picked by --schema and --table. The zero value selects everything.
+// selector is the set of tables picked by --schema and --table, or by a --files-from list. The zero value
+// selects everything.
 type selector struct {
-	schemas []string // logical schema names as given
-	tables  []string // "<schema>.<table>" or "<table>" as given
+	schemas []string       // logical schema names as given
+	tables  []string       // "<schema>.<table>" or "<table>" as given
+	files   *fileSelection // the --files-from list; nil when the flag is not used (an empty selection is not nil)
 }
 
 // active reports whether any selector was given.
@@ -34,6 +36,9 @@ func (s selector) active() bool { return len(s.schemas) > 0 || len(s.tables) > 0
 // never planned, so there is nothing else to pick. A selector that matches nothing (or an empty one)
 // is an error naming the available schemas and tables; nothing is read from UC for it.
 func (s selector) selectTables(tables []config.Table) ([]config.Table, error) {
+	if s.files != nil {
+		return s.files.pick(tables), nil
+	}
 	if !s.active() {
 		return tables, nil
 	}
@@ -62,16 +67,27 @@ func (s selector) selectTables(tables []config.Table) ([]config.Table, error) {
 }
 
 // scope describes the selection for --json: nil Tables (JSON null, the whole project) when the selector is
-// not active, otherwise the picked tables in the given (project) order, with UC names and the YAML file.
+// not active or a global file is in the --files-from list (Unmatched is filled in that mode), otherwise the picked tables in the given (project) order, with UC names and the YAML file.
 func (s selector) scope(picked []config.Table) output.Scope {
+	if s.files != nil {
+		if s.files.whole {
+			return output.Scope{Unmatched: s.files.unmatched}
+		}
+		return output.Scope{Tables: scopeTables(picked), Unmatched: s.files.unmatched}
+	}
 	if !s.active() {
 		return output.Scope{}
 	}
+	return output.Scope{Tables: scopeTables(picked)}
+}
+
+// scopeTables describes the picked tables for --json (never nil).
+func scopeTables(picked []config.Table) []output.ScopeTable {
 	tables := make([]output.ScopeTable, 0, len(picked))
 	for _, t := range picked {
 		tables = append(tables, output.ScopeTable{Catalog: t.ResolvedCatalog, Schema: t.ResolvedSchema, Table: t.Name, File: t.SourceFile})
 	}
-	return output.Scope{Tables: tables}
+	return tables
 }
 
 // matches reports whether the table is picked by any of the selectors.

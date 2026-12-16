@@ -178,6 +178,20 @@ func TestApplyPrompt_NotReadWhenNotNeeded(t *testing.T) {
 		assert.NotEmpty(t, m.RecordedCalls())
 		assert.NotContains(t, stdout+stderr, "must not be read")
 	})
+	// stdin carries the list, so it never answers a prompt: --auto-approve is required and the destructive
+	// plan runs without a question; the list is read to its end.
+	t.Run("files-from stdin, auto-approve, destructive", func(t *testing.T) {
+		tmpDir := setupPlanProject(t)
+		m := destructivePlanMock(t, tmpDir)
+		useBackend(t, m)
+		in := strings.NewReader("tables/silver/legacy.yml\ntables/silver/orders.yml\n")
+		useStdinReader(t, in)
+		stdout, stderr, err := executeCmdSplit(cmdApply, "-t", litDev, argFilesFrom, "-", flagAutoApprove)
+		require.NoError(t, err, stderr)
+		assert.NotEmpty(t, m.RecordedCalls(), "the destructive changes of the listed tables are applied")
+		assert.NotContains(t, stdout+stderr, destructivePrompt)
+		assert.Zero(t, in.Len(), "the list is consumed")
+	})
 	t.Run("non-destructive plan", func(t *testing.T) {
 		tmpDir := setupPlanProject(t)
 		threeAddsProject(t, tmpDir)
@@ -190,6 +204,35 @@ func TestApplyPrompt_NotReadWhenNotNeeded(t *testing.T) {
 		assert.NotEmpty(t, m.RecordedCalls())
 		assert.NotContains(t, stdout+stderr, "must not be read")
 	})
+}
+
+// apply --files-from <file> confirms like apply without the flag: stdin is free for the answer.
+func TestApplyPrompt_FilesFromFileConfirmsAsUsual(t *testing.T) {
+	const list = "tables/silver/legacy.yml\ntables/silver/orders.yml\n"
+	run := func(t *testing.T, stdin string) (*backendtest.MockUCBackend, string, error) {
+		tmpDir := setupPlanProject(t)
+		m := destructivePlanMock(t, tmpDir)
+		useBackend(t, m)
+		useStdin(t, stdin)
+		stdout, stderr, err := runFilesFrom(t, list, cmdApply, "-t", litDev)
+		return m, stdout + stderr, err
+	}
+	m, out, err := run(t, "")
+	require.Error(t, err)
+	assert.Equal(t, 1, codeOf(err))
+	assert.Contains(t, out, destructivePrompt)
+	assert.Contains(t, out+err.Error(), "apply cancelled: no input")
+	assert.Zero(t, countApplied(m))
+
+	m, out, err = run(t, "no\n")
+	require.Error(t, err)
+	assert.Contains(t, out, destructivePrompt)
+	assert.Zero(t, countApplied(m))
+
+	m, out, err = run(t, "yes\n")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, destructivePrompt)
+	assert.NotZero(t, countApplied(m))
 }
 
 // Two applies in one process: a declined/failed first call must not leak input or flags into the second.

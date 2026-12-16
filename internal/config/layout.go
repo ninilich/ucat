@@ -2,6 +2,8 @@ package config
 
 import (
 	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -43,3 +45,102 @@ func TableFile(tablesDir, schema, name string) string {
 
 // hasYAMLExt reports whether a file name ends in YAMLExt.
 func hasYAMLExt(name string) bool { return strings.HasSuffix(name, YAMLExt) }
+
+// PathClass says what a path of a file list (plan/apply --files-from) is for the project.
+type PathClass int
+
+// The classes of a path relative to the project root.
+const (
+	// PathOther is a path that is not a file of the project (docs, CI files, a table-like name outside tables_dir).
+	PathOther PathClass = iota
+	// PathGlobal is ucat.yml or anything under catalogs/ or targets/: a change there can touch every table.
+	PathGlobal
+	// PathInTablesDir is a path inside the tables directory.
+	PathInTablesDir
+)
+
+// ClassifyPath classifies rel, a cleaned path relative to the project root with "/" (see NormalizeListPath).
+// tablesDir is the tables directory in its cleaned form (CleanTablesDir). Global files come first, so with
+// tables_dir "." the project files are still global.
+func ClassifyPath(tablesDir, rel string) PathClass {
+	if rel == ProjectFile || strings.HasPrefix(rel, CatalogsDir+"/") || strings.HasPrefix(rel, TargetsDir+"/") {
+		return PathGlobal
+	}
+	if tablesDir == "." || strings.HasPrefix(rel, tablesDir+"/") {
+		return PathInTablesDir
+	}
+	return PathOther
+}
+
+// CleanTablesDir returns tablesDir (either slash spelling) cleaned: "./tables" and "tables/" are "tables".
+func CleanTablesDir(tablesDir string) string { return path.Clean(SlashPath(tablesDir)) }
+
+// TablesDirInsideProject reports whether tablesDir stays inside the project: it is not absolute and has
+// no ".." element (so "a/../b" is not inside either).
+func TablesDirInsideProject(tablesDir string) bool {
+	p := SlashPath(tablesDir)
+	if isAbsolutePath(p) {
+		return false
+	}
+	for _, elem := range strings.Split(p, "/") {
+		if elem == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// IsYAMLLike reports whether name has a .yml or .yaml extension in any letter case.
+func IsYAMLLike(name string) bool {
+	ext := strings.ToLower(path.Ext(name))
+	return ext == ".yml" || ext == ".yaml"
+}
+
+// ReadsYAML reports whether ucat reads the file name as YAML: only the exact extension .yml.
+func ReadsYAML(name string) bool { return hasYAMLExt(name) }
+
+var absListPathRe = regexp.MustCompile(`^[A-Za-z]:`)
+
+// NormalizeListPath turns a line of a file list into a cleaned path relative to the project root, with "/".
+// Backslashes become slashes, an absolute path is made relative to root (symlinks of both are resolved
+// when the plain comparison puts it outside), the result is path.Clean-ed. ok is false for a path that is
+// the root itself or outside it.
+func NormalizeListPath(root, line string) (rel string, ok bool) {
+	p := SlashPath(line)
+	if strings.HasPrefix(p, "/") || absListPathRe.MatchString(p) {
+		r, inside := relToRoot(root, filepath.FromSlash(p))
+		if !inside {
+			return "", false
+		}
+		p = SlashPath(r)
+	}
+	p = path.Clean(p)
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// relToRoot returns abs relative to root and whether it is inside root; it retries with symlinks
+// resolved (macOS /var against /private/var).
+func relToRoot(root, abs string) (string, bool) {
+	if r, err := filepath.Rel(root, abs); err == nil && !outside(r) {
+		return r, true
+	}
+	realRoot, err1 := filepath.EvalSymlinks(root)
+	realAbs, err2 := filepath.EvalSymlinks(abs)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	r, err := filepath.Rel(realRoot, realAbs)
+	if err != nil || outside(r) {
+		return "", false
+	}
+	return r, true
+}
+
+// outside reports whether a relative path leaves its base.
+func outside(rel string) bool {
+	rel = SlashPath(rel)
+	return rel == ".." || strings.HasPrefix(rel, "../")
+}

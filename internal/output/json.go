@@ -82,7 +82,8 @@ type ScopeTable struct {
 }
 
 // Scope says what a run looked at. Tables is nil (JSON null) when the whole project was compared and a
-// non-nil slice (possibly empty, JSON []) when the selection was narrowed. Unmatched is always printed as
+// non-nil slice (possibly empty, JSON []) when the selection was narrowed. Unmatched (files of a
+// --files-from list inside tables_dir that define no table) is always printed as
 // an array. The zero value means the whole project.
 type Scope struct {
 	Tables    []ScopeTable `json:"tables"`

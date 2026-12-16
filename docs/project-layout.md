@@ -36,7 +36,9 @@ workspace:
 Without `new_column_position` a new column is added at the end of the table, as before. Any other value is an error: `new_column_position must be "end" or "declared" (got "x")`, with the line in `ucat.yml`. ucat 1.0.x and 1.1.x reject a `ucat.yml` that has this key (unknown key).
 
 `tables_dir` must be relative. `..` is allowed, so several projects can share one directory of tables. `pull` writes its
-files under `tables_dir`, so with `..` it can write outside the project root.
+files under `tables_dir`, so with `..` it can write outside the project root. `plan --files-from` and
+`apply --files-from` need `tables_dir` inside the project (no `..`): they compare the paths of the list with it after
+cleaning (`./tables` and `tables/` are `tables`). Only those two runs fail on a `tables_dir` with `..`.
 
 | Field | Required | Meaning |
 |---|---|---|

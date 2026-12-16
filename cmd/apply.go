@@ -21,7 +21,7 @@ drop column) asks for "yes" first; --auto-approve skips the question. Needs -t <
 Every step line shows how long the step took: "[3/12] applied in 1.6s: ...".
 --json prints the result on stdout (schema_version 1: total, applied, skipped, "aborted" when
 the run stopped before its end for a reason other than a failed change, applied_steps: the numbers of the
-applied steps, failures: the failed changes (always arrays), and scope: the tables the selection picked,
+applied steps, failures: the failed changes (always arrays), and scope: the tables the selection (--schema, --table or --files-from) picked,
 null for the whole project); the plan, the progress and the prompt go to stderr.
 
 --schema <name> and --table <schema.table | table> limit the run to some tables: only their changes are
@@ -30,12 +30,20 @@ without regard to case. Both flags may be repeated and combine as a union; a tab
 selected like any other, a live table that is not in the YAML is never touched. A name that matches nothing
 fails before UC is read and lists the available schemas and tables.
 
+--files-from <path|-> limits the run to the tables whose files are listed (one path per line, relative to the project
+root; "-" reads the list from stdin). Use it to compare only what a pull request changed, for example
+git diff --name-only --relative --diff-filter=d origin/main... > changed.txt. A change in ucat.yml, catalogs/ or
+targets/ in the list compares the whole project; an empty list compares nothing and does not connect to Databricks.
+It cannot be combined with --schema or --table; "apply --files-from -" needs --auto-approve.
+
 Ctrl+C or SIGTERM: the step that is running is finished (a statement is not cut in the middle), no new step
 starts, the line "interrupted after step i/N; k steps not applied" is printed and the exit code is 130. A
 second signal ends the process at once. Exit code 130 is also used when plan, apply's checks, validate -t or drop are interrupted.`,
 		Example: `  ucat apply -t dev
   ucat apply -t prod --auto-approve
   ucat apply -t prod --schema silver --table gold.customers
+  ucat apply -t dev --files-from changed.txt
+  git diff --name-only --relative --diff-filter=d origin/main... | ucat apply -t dev --files-from - --auto-approve
   ucat apply -t prod --auto-approve --json`,
 		RunE: a.runApply,
 	}
@@ -43,10 +51,14 @@ second signal ends the process at once. Exit code 130 is also used when plan, ap
 	a.addAutoApproveFlag(applyCmd)
 	a.addPlanOutputFlags(applyCmd)
 	a.addSelectorFlags(applyCmd)
+	a.addFilesFromFlag(applyCmd)
 	return applyCmd
 }
 
 func (a *app) runApply(cmd *cobra.Command, _ []string) error {
+	if err := a.checkFilesFrom(cmd); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 
 	result, err := a.runPipeline(ctx, cmd)

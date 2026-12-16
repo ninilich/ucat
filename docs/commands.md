@@ -53,6 +53,7 @@ checked.
 ucat plan -t dev
 ucat plan -t prod --show-sql
 ucat plan -t prod --schema silver --table gold.customers
+ucat plan -t dev --files-from changed.txt
 ucat plan -t prod --json --detailed-exitcode
 ```
 
@@ -66,6 +67,7 @@ Reads the live state and prints the changes `apply` would run, in the order they
 | `--detailed-exitcode` | Exit 0 when there are no changes, 2 when there are |
 | `--schema <name>` | Only the tables of this schema; repeatable |
 | `--table <schema.table>` or `<table>` | Only this table; repeatable. A bare name selects it in every schema |
+| `--files-from <path\|->` | Only the tables whose files are listed in this file (`-` reads the list from stdin), see [File lists](#file-lists) |
 
 The summary line counts `add` (create table), `destroy` (drop table, drop column) and `change` (everything else).
 
@@ -78,19 +80,64 @@ call per schema); schemas without a selected table are not read. A table with `d
 A rename is selected by the new name. A live table that is not in the YAML is never touched. With `--json` the selection
 is listed in `scope`.
 
+### File lists
+
+`--files-from <path|->` limits `plan` and `apply` to the tables whose files are in a list, for example the files a pull
+request changed. It has no short form and no `ucat.yml` key. The list is a text file (or stdin with `-`), one path per
+line, relative to the project root, in UTF-8. A relative path of the list file itself is relative to the current
+directory. Run ucat from the project root, and when the project is in a subdirectory of the repository make git print
+paths relative to it: `git diff --name-only --relative --diff-filter=d origin/main... > changed.txt`.
+
+- A table file in the list: that table is compared. Order does not matter, and the tables are compared in the order of
+  the files of the project.
+- `ucat.yml`, anything under `catalogs/` or `targets/` (any depth, any extension, also the file of another target):
+  the whole project is compared, as without the flag, with one warning:
+  `<file> is in the file list: comparing the whole project` (it names the first such file).
+- A `*.yml` or `*.yaml` file inside `tables_dir` that defines no table (a typo, a deleted or renamed file, a `.yaml`
+  extension): a warning `<path> is in the file list but defines no table` (with `(only *.yml files are read)` for
+  `.yaml` and upper-case `.YML`), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
+  are ignored silently, and so are files outside the project (docs, CI files).
+- A non-empty list in which no path is a file of the project (`ucat.yml`, `catalogs/`, `targets/`, `tables_dir`) gives a
+  warning with a hint about paths relative to the project root and `git diff --relative`.
+- An empty list (or one of blank lines) compares nothing: exit code 0, `No changes. Infrastructure is up-to-date.`, no
+  call to Databricks (ucat does not even connect). The whole project is still loaded and validated locally, like with
+  `--schema`. The same holds when the list names no table at all: a list with nothing to select is not an error, so a
+  typo in a path shows only as a warning and in `scope.unmatched`.
+- Stderr gets one extra line: `--files-from: comparing 2 of 120 tables`, `--files-from: comparing all 120 tables` or
+  `--files-from: no tables selected; nothing is compared`. It is printed only with `--files-from`.
+
+ucat reads every managed table of each schema that has a selected table (one list call per schema), so the flag does not
+make the reading faster per schema; it keeps the tables that were not changed, and the schemas without one, out of the
+run.
+
+Input: a UTF-8 byte order mark is removed, lines may end with CRLF, `\` is read as `/`, `./` and `//` are cleaned,
+duplicates are dropped, and an absolute path inside the project root is made relative to it. A path is compared with the
+file names exactly, so on macOS and Windows a path whose letter case differs from the file on disk is `unmatched`. Git
+lists the path of a symbolic link, not of its target. Errors (exit code 1, nothing is printed on stdout, Databricks is
+not called): a UTF-16 file (it has NUL bytes; PowerShell `>` writes UTF-16 by default), a line that starts with a quote
+(git quotes names with special characters: use `git -c core.quotePath=false`), an unreadable file, an empty value
+(`--files-from ""`).
+
+`--files-from` cannot be combined with `--schema` or `--table`. It needs `tables_dir` inside the project (no `..` and not
+absolute): that is an error only with this flag, other commands and runs without it are not affected.
+`apply --files-from -` needs `--auto-approve`, because stdin carries the list and cannot also answer the confirmation
+prompt (`apply --files-from changed.txt` asks as usual). `--files-from -` with a terminal as stdin is an error; stdin
+from a pipe, a file or `/dev/null` is fine.
+
 ## apply
 
 ```bash
 ucat apply -t dev
 ucat apply -t prod --auto-approve
 ucat apply -t prod --schema silver
+ucat apply -t dev --files-from changed.txt
 ```
 
 Plans, runs the preflight checks, asks for confirmation if the plan has a destructive change, and runs the changes one by
 one as SQL on the target's warehouse. The first failure stops the run with exit code 1. Each step line shows its
 duration: `[3/12] applied in 1.6s: ...`.
 
-Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table` (as in `plan`).
+Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table`, `--files-from` (as in `plan`).
 
 **Ctrl+C or SIGTERM:** the running step is finished (a statement is not cut in the middle), no new step starts, ucat
 prints `interrupted after step i/N; k steps not applied` and exits with 130. A second signal ends the process at once.
@@ -220,13 +267,22 @@ change: `declined` (the prompt was answered no), `input_error` (the prompt could
 the progress and the prompt go to stderr. `apply` without `warehouse_id` prints no JSON either.
 
 `scope` says what was compared, and it is the last field of both documents. `tables` is `null` when the whole project was
-compared. When `--schema` or `--table` is given, it is the list of the selected tables, each with `catalog`, `schema`,
+compared (also when a global file is in a `--files-from` list). When `--schema`, `--table` or a `--files-from` list of
+table files is given, it is the list of the selected tables (empty when none was selected), each with `catalog`, `schema`,
 `table` (names in Unity Catalog, as in `changes`) and `file` (the path of the table file, relative to the project root,
 with `/`). The list follows the order of the files of the project, not the order of the flags and not the order of
 `changes`: match by name, not by position. A selected table is in the list even when it has no changes. `unmatched` is
-always an array, reserved for lists of files; it is empty for now. For the same selection `scope` is the same in
+always an array: the files of a `--files-from` list inside `tables_dir` that define no table (empty without the flag, and
+also filled when `tables` is `null`). For the same selection `scope` is the same in
 `plan --json` and `apply --json`:
 
 ```json
 "scope": {"tables": [{"catalog": "dev", "schema": "silver", "table": "orders", "file": "tables/silver/orders.yml"}], "unmatched": []}
+```
+
+With a `--files-from` list that has a typo next to a table file, or only the typo:
+
+```json
+"scope": {"tables": [{"catalog": "dev", "schema": "silver", "table": "orders", "file": "tables/silver/orders.yml"}], "unmatched": ["tables/silver/ordres.yml"]}
+"scope": {"tables": [], "unmatched": ["tables/silver/ordres.yml"]}
 ```

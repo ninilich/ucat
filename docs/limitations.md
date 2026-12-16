@@ -40,6 +40,9 @@ ucat manages **managed tables** of Unity Catalog:
    A new column goes where `new_column_position` says (see [Project layout](project-layout.md)). See
    [Gotchas](concepts.md#gotchas).
 10. **`apply` is sequential.** One statement at a time. See [CI/CD](ci-cd.md#large-projects) for large projects.
+    `--files-from` compares only the listed tables: a table whose file is not in the list is not looked at, a live table
+    that is not in the YAML is never touched, and a deleted file is not detected. ucat still reads every managed table of
+    each schema that has a selected table. See [Commands](commands.md#file-lists).
 11. **Names.** Unity Catalog allows names of up to 255 characters, without periods, spaces, slashes or control
     characters, and stores them in lower case ([naming rules](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-names)).
     ucat adds two rules of its own: logical names (catalog, schema, target) use only letters, digits, `_` and `-`,

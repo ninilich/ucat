@@ -13,6 +13,8 @@ const (
 	flagCatalog                  = "--catalog"
 	flagDetailedExitcode         = "--detailed-exitcode"
 	flagForce                    = "--force"
+	argFilesFrom                 = "--files-from"
+	litFilesFrom                 = "files-from"
 	flagJSON                     = "--json"
 	flagNameAutoApprove          = "auto-approve"
 	flagNameShowSQL              = "show-sql"

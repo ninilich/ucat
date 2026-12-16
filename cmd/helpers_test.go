@@ -86,6 +86,7 @@ func newTestRoot() *cobra.Command {
 	a.newBackend = testBackendFactory
 	a.goos = testGOOS
 	a.now = (&stepClock{}).Now
+	a.isTTY = testIsTTY
 	return newRootCmd(a)
 }
 
@@ -105,6 +106,17 @@ func (c *stepClock) Now() time.Time {
 	defer c.mu.Unlock()
 	c.t = c.t.Add(testStep)
 	return c.t
+}
+
+// testIsTTY decides whether the test stdin is a terminal (--files-from -); see useTTY. Never a terminal by default.
+var testIsTTY = func(io.Reader) bool { return false }
+
+// useTTY makes the test app see stdin as a terminal (or not) until the end of the test.
+func useTTY(t *testing.T, isTerminal bool) {
+	t.Helper()
+	orig := testIsTTY
+	testIsTTY = func(io.Reader) bool { return isTerminal }
+	t.Cleanup(func() { testIsTTY = orig })
 }
 
 // testStdin is the single point where tests set the root command input (test code only).

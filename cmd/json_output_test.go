@@ -119,6 +119,13 @@ func TestPlanJSON_EmptyPlan_ValidJSON(t *testing.T) {
 	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout))
 	assert.Equal(t, 0, p.Summary.Add+p.Summary.Change+p.Summary.Destroy)
 	assert.NotContains(t, stdout, "No changes")
+
+	// an empty --files-from list: the same empty plan, but the scope is [] (nothing selected), not null (everything)
+	stdout, _, err = runFilesFrom(t, "\n", cmdPlan, "-t", litDev, flagJSON)
+	require.NoError(t, err)
+	decodeSingleJSON(t, stdout, &p)
+	assert.Contains(t, stdout, `"changes":[],"scope":{"tables":[],"unmatched":[]}}`+"\n")
+	assert.NotContains(t, stdout, `"tables":null`)
 }
 
 // --- plan exit codes through the real execution path (text and --json) ---
@@ -296,6 +303,15 @@ func TestApplyJSON_EmptyPlan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"skipped":0,"applied_steps":[],"failures":[],`+
 		`"scope":{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":[]}}`+"\n", stdout)
+
+	// an empty --files-from list: nothing is compared, the scope is [] and not null; a listed table is in the scope
+	stdout, _, err = runFilesFrom(t, "", "apply", "-t", "dev", "--json", "--auto-approve")
+	require.NoError(t, err)
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"skipped":0,"applied_steps":[],"failures":[],"scope":{"tables":[],"unmatched":[]}}`+"\n", stdout)
+	stdout, _, err = runFilesFrom(t, "tables/silver/orders.yml\ntables/silver/typo.yml\n", "apply", "-t", "dev", "--json", "--auto-approve")
+	require.NoError(t, err)
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"skipped":0,"applied_steps":[],"failures":[],`+
+		`"scope":{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":["tables/silver/typo.yml"]}}`+"\n", stdout)
 }
 
 // --- errors before executor: stdout stays empty, exit 1 ---

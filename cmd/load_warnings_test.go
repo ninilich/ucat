@@ -43,6 +43,15 @@ func TestIgnoredYAML_WarnedByEveryCommand(t *testing.T) {
 		require.NoError(t, err, "%v: %s", args, stderr)
 		assert.Equal(t, 1, strings.Count(stderr, want), "%v: %s", args, stderr)
 	}
+	// --files-from: a listed .yaml gets its own warning next to the one about the ignored file; neither replaces the other
+	const noTable = "warning: tables/silver/extra.yaml is in the file list but defines no table (only *.yml files are read)\n"
+	for _, args := range [][]string{{cmdPlan, "-t", litDev}, {cmdApply, "-t", litDev, flagAutoApprove}} {
+		emptyLiveBackend(t)
+		_, stderr, err := runFilesFrom(t, "tables/silver/extra.yaml\n", args...)
+		require.NoError(t, err, "%v: %s", args, stderr)
+		assert.Equal(t, 1, strings.Count(stderr, want), "%v: %s", args, stderr)
+		assert.Equal(t, 1, strings.Count(stderr, noTable), "%v: %s", args, stderr)
+	}
 	// pull loads tables too; drop does not (only catalogs and targets are looked at)
 	emptyLiveBackend(t)
 	_, stderr, err := executeCmdSplit("pull", "-t", litDev)
