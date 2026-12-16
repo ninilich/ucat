@@ -128,7 +128,7 @@ func TestPlan_RenameTableFirst_InvariantAcrossPermutations(t *testing.T) {
 	var base []change.Change
 	base = append(base, renamedTableChanges("a_old", "a_new")...)
 	base = append(base, renamedTableChanges("b_old", "b_new")...)
-	other := change.TablePath{Catalog: litCat, Schema: litSch, Name: "other"}
+	other := change.TablePath{Catalog: litCat, Schema: litSch, Name: litOther}
 	base = append(base,
 		&change.SetTBLPropertiesChange{Base: change.Base{Table: other}, Properties: map[string]string{"k": "v"}},
 		&change.AddColumnChange{Base: change.Base{Table: other}, Column: config.Column{Name: "c", Type: "INT"}},

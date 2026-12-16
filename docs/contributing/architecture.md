@@ -14,10 +14,11 @@ LoadConfig -> ValidateLocal -> DiffSchema -> planner.Plan -> preflight.Run -> ex
   interface; at most 8 in parallel.
 - **Diff** (`internal/differ`): desired tables against live tables gives a list of `change.Change` values (create table,
   add column, set properties, ...). The differ does not know which backend runs them.
-- **Plan** (`internal/planner`): stable ordering of the changes.
+- **Plan** (`internal/planner`): stable ordering of the changes and the graph of their dependencies (a chain per
+  table, a barrier before the destructive steps).
 - **Preflight** (`internal/preflight`): checks that can fail later, for example a column drop without column mapping.
 - **Execute** (`internal/executor`): runs `Change.SQL()` one by one through the backend, with progress, timing and
-  interruption handling. It returns a `Result` (total, applied, skipped, failed, aborted).
+  interruption handling. It returns a `Result` (total, applied, skipped, applied steps, failures, aborted).
 - **Output** (`internal/output`): plan text, JSON, progress.
 
 ## Packages

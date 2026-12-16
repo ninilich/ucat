@@ -143,7 +143,8 @@ func TestInterrupt_Apply_JSON(t *testing.T) {
 	decodeSingleJSON(t, stdout, &got)
 	assert.Equal(t, map[string]any{
 		"schema_version": float64(1), "total": float64(3), "applied": float64(1),
-		"failed": nil, "skipped": float64(2), "aborted": "interrupted",
+		"skipped": float64(2), "aborted": "interrupted",
+		"applied_steps": []any{float64(1)}, "failures": []any{},
 		"scope": map[string]any{"tables": nil, "unmatched": []any{}},
 	}, got)
 	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 1/3; 2 steps not applied\n"), "stderr=%q", stderr)
@@ -162,11 +163,11 @@ func TestInterrupt_Apply_JSON_BeforeFirstStep(t *testing.T) {
 	stdout, _, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove, flagJSON)
 
 	assert.Equal(t, 130, code)
-	var res applyJSON
-	decodeSingleJSON(t, stdout, &res)
+	res := assertApplyJSONInvariants(t, stdout)
 	assert.Equal(t, 3, res.Total)
 	assert.Zero(t, res.Applied)
-	assert.Nil(t, res.Failed)
+	assert.Empty(t, res.Failures)
+	assert.Contains(t, stdout, `"applied_steps":[],"failures":[],"scope":`)
 	assert.Equal(t, 3, res.Skipped)
 	assert.Equal(t, "interrupted", res.Aborted)
 	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout))

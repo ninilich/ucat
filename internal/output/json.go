@@ -120,22 +120,23 @@ func PrintJSON(w io.Writer, changes []change.Change, scope Scope) error {
 	return json.NewEncoder(w).Encode(out)
 }
 
-// applyJSON is the apply result: Applied and Skipped count steps, Failed is the change that
-// stopped the apply (null when none did). A declined or unreadable confirmation skips everything, fails
-// nothing and sets Aborted ("declined" or "input_error"); an interrupt (Ctrl+C, SIGTERM) sets Aborted
-// "interrupted" and skips the steps that were not started; the field is absent in every other result.
-// Scope is always the last field.
+// applyJSON is the apply result: Applied and Skipped count steps, AppliedSteps are the numbers of the
+// applied steps and Failures the changes that failed (at most one for now), both always arrays. A
+// declined or unreadable confirmation skips everything, fails nothing and sets Aborted ("declined" or
+// "input_error"); an interrupt (Ctrl+C, SIGTERM) sets Aborted "interrupted" and skips the steps that were
+// not started; the field is absent in every other result. Scope is always the last field.
 type applyJSON struct {
-	SchemaVersion int           `json:"schema_version"`
-	Total         int           `json:"total"`
-	Applied       int           `json:"applied"`
-	Failed        *failedChange `json:"failed"`
-	Skipped       int           `json:"skipped"`
-	Aborted       string        `json:"aborted,omitempty"` // "declined", "input_error" or "interrupted": see above
-	Scope         Scope         `json:"scope"`
+	SchemaVersion int            `json:"schema_version"`
+	Total         int            `json:"total"`
+	Applied       int            `json:"applied"`
+	Skipped       int            `json:"skipped"`
+	Aborted       string         `json:"aborted,omitempty"` // "declined", "input_error" or "interrupted": see above
+	AppliedSteps  []int          `json:"applied_steps"`
+	Failures      []failedChange `json:"failures"`
+	Scope         Scope          `json:"scope"`
 }
 
-// failedChange is the failed change in the form of the plan plus the reason.
+// failedChange is a failed change in the form of the plan plus the reason.
 type failedChange struct {
 	jsonChange
 	Error string `json:"error"`
@@ -149,10 +150,12 @@ func PrintApplyJSON(w io.Writer, res executor.Result, scope Scope) error {
 		Applied:       res.Applied,
 		Skipped:       res.Skipped,
 		Aborted:       res.Aborted,
+		AppliedSteps:  append([]int{}, res.AppliedSteps...),
+		Failures:      make([]failedChange, 0, len(res.Failures)),
 		Scope:         scope.normalized(),
 	}
-	if f := res.Failed; f != nil {
-		out.Failed = &failedChange{jsonChange: newJSONChange(f.Step, f.Change), Error: f.Err.Error()}
+	for _, f := range res.Failures {
+		out.Failures = append(out.Failures, failedChange{jsonChange: newJSONChange(f.Step, f.Change), Error: f.Err.Error()})
 	}
 	return json.NewEncoder(w).Encode(out)
 }

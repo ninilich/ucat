@@ -45,23 +45,62 @@ type planJSON struct {
 	} `json:"changes"`
 }
 
+// applyFailureJSON is one element of "failures" of apply --json (the shape the old "failed" had).
+type applyFailureJSON struct {
+	Op          string `json:"op"`
+	Step        int    `json:"step"`
+	Catalog     string `json:"catalog"`
+	Schema      string `json:"schema"`
+	Table       string `json:"table"`
+	Column      string `json:"column"`
+	Path        string `json:"path"`
+	Description string `json:"description"`
+	Error       string `json:"error"`
+}
+
 type applyJSON struct {
-	SchemaVersion int `json:"schema_version"`
-	Total         int `json:"total"`
-	Applied       int `json:"applied"`
-	Failed        *struct {
-		Op          string `json:"op"`
-		Step        int    `json:"step"`
-		Catalog     string `json:"catalog"`
-		Schema      string `json:"schema"`
-		Table       string `json:"table"`
-		Column      string `json:"column"`
-		Path        string `json:"path"`
-		Description string `json:"description"`
-		Error       string `json:"error"`
-	} `json:"failed"`
-	Skipped int    `json:"skipped"`
-	Aborted string `json:"aborted"`
+	SchemaVersion int                `json:"schema_version"`
+	Total         int                `json:"total"`
+	Applied       int                `json:"applied"`
+	Skipped       int                `json:"skipped"`
+	Aborted       string             `json:"aborted"`
+	AppliedSteps  []int              `json:"applied_steps"`
+	Failures      []applyFailureJSON `json:"failures"`
+}
+
+// wantApplyJSON is the decoded apply --json of a run without failures that applied steps 1..applied:
+// both arrays are empty or full, never nil (null in the text).
+func wantApplyJSON(total, applied, skipped int, aborted string) applyJSON {
+	steps := []int{}
+	for i := 1; i <= applied; i++ {
+		steps = append(steps, i)
+	}
+	return applyJSON{SchemaVersion: 1, Total: total, Applied: applied, Skipped: skipped, Aborted: aborted, AppliedSteps: steps, Failures: []applyFailureJSON{}}
+}
+
+// assertApplyJSONInvariants checks what holds for every apply --json: applied_steps and failures are
+// arrays in the text (never null), they stand before scope in the fixed order, applied == len(applied_steps)
+// and skipped = total - applied - len(failures). It returns the decoded result.
+func assertApplyJSONInvariants(t *testing.T, stdout string) applyJSON {
+	t.Helper()
+	var r applyJSON
+	decodeSingleJSON(t, stdout, &r)
+	assert.NotContains(t, stdout, `"applied_steps":null`)
+	assert.NotContains(t, stdout, `"failures":null`)
+	assert.NotContains(t, stdout, `"failed"`, "the field failed is replaced by failures")
+	iSteps, iFail, iScope := strings.Index(stdout, `,"applied_steps":[`), strings.Index(stdout, `,"failures":[`), strings.LastIndex(stdout, `,"scope":`)
+	assert.True(t, 0 < iSteps && iSteps < iFail && iFail < iScope, "order applied_steps, failures, scope: %q", stdout)
+	assert.True(t, strings.HasPrefix(stdout, `{"schema_version":1,"total":`), "%q", stdout)
+	assert.NotNil(t, r.AppliedSteps)
+	assert.NotNil(t, r.Failures)
+	assert.Equal(t, r.Applied, len(r.AppliedSteps))
+	assert.Equal(t, r.Total-r.Applied-len(r.Failures), r.Skipped)
+	for i, step := range r.AppliedSteps {
+		if i > 0 {
+			assert.Greater(t, step, r.AppliedSteps[i-1], "applied_steps ascend")
+		}
+	}
+	return r
 }
 
 // --- plan --json on an empty plan ---
@@ -181,10 +220,9 @@ func TestApplyJSON_Success_StdoutOnlyJSON(t *testing.T) {
 	stdout, stderr, err := executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve")
 	require.NoError(t, err)
 
-	var r applyJSON
-	decodeSingleJSON(t, stdout, &r)
-	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 3, Applied: 3}, r)
-	assert.Equal(t, `{"schema_version":1,"total":3,"applied":3,"failed":null,"skipped":0,"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, wantApplyJSON(3, 3, 0, ""), r)
+	assert.Equal(t, `{"schema_version":1,"total":3,"applied":3,"skipped":0,"applied_steps":[1,2,3],"failures":[],"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
 	assert.NotContains(t, stdout, "Apply complete")
 	assert.NotContains(t, stdout, "[1/3]")
 	assert.Contains(t, stderr, "[1/3] applied")
@@ -208,19 +246,23 @@ func TestApplyJSON_FailureOnSecond(t *testing.T) {
 	assert.Equal(t, 3, r.Total)
 	assert.Equal(t, 1, r.Applied)
 	assert.Equal(t, 1, r.Skipped)
-	require.NotNil(t, r.Failed)
-	assert.Equal(t, 2, r.Failed.Step)
-	assert.Equal(t, "add_column", r.Failed.Op)
-	assert.Equal(t, "b", r.Failed.Column)
-	assert.Equal(t, "dev.silver.orders", r.Failed.Path)
-	assert.Equal(t, []string{litDev, litSilver, sameNameTable}, []string{r.Failed.Catalog, r.Failed.Schema, r.Failed.Table})
-	assert.NotEmpty(t, r.Failed.Description)
-	assert.Contains(t, r.Failed.Error, "boom")
+	assert.Equal(t, []int{1}, r.AppliedSteps)
+	require.Len(t, r.Failures, 1)
+	f := r.Failures[0]
+	assert.Equal(t, 2, f.Step)
+	assert.Equal(t, "add_column", f.Op)
+	assert.Equal(t, "b", f.Column)
+	assert.Equal(t, "dev.silver.orders", f.Path)
+	assert.Equal(t, []string{litDev, litSilver, sameNameTable}, []string{f.Catalog, f.Schema, f.Table})
+	assert.NotEmpty(t, f.Description)
+	assert.Contains(t, f.Error, "boom")
+	assertApplyJSONInvariants(t, stdout)
+	assert.Contains(t, stdout, `"applied_steps":[1],"failures":[{"op":"add_column"`)
 	assert.Contains(t, stderr, "[1/3] applied")
 	assert.Contains(t, stderr, "apply failed after 1/3")
 	assert.NotContains(t, stdout, "[1/3]")
 	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout), "scope after a failed step; skipped is before it")
-	assert.Contains(t, stdout, `"skipped":1,"scope":`)
+	assert.Contains(t, stdout, `"skipped":1,"applied_steps":[1],"failures":[`)
 }
 
 func TestApplyJSON_DeclinedPrompt(t *testing.T) {
@@ -232,10 +274,9 @@ func TestApplyJSON_DeclinedPrompt(t *testing.T) {
 	stdout, stderr, err := executeCmdSplit("apply", "-t", "dev", "--json")
 	require.Error(t, err)
 
-	var r applyJSON
-	decodeSingleJSON(t, stdout, &r)
-	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 2, Skipped: 2, Aborted: "declined"}, r, "declined: nothing applied, no failed step, everything skipped")
-	assert.Contains(t, stdout, `"skipped":2,"aborted":"declined","scope":{"tables":null,"unmatched":[]}}`+"\n")
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, wantApplyJSON(2, 0, 2, "declined"), r, "declined: nothing applied, no failed step, everything skipped")
+	assert.Contains(t, stdout, `"skipped":2,"aborted":"declined","applied_steps":[],"failures":[],"scope":{"tables":null,"unmatched":[]}}`+"\n")
 	assert.Contains(t, stderr, "apply cancelled", "the reason is on stderr, once")
 	assert.Contains(t, stderr, "destructive", "prompt must go to stderr")
 	assert.NotContains(t, stdout, "destructive changes")
@@ -248,12 +289,12 @@ func TestApplyJSON_EmptyPlan(t *testing.T) {
 
 	stdout, _, err := executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve")
 	require.NoError(t, err)
-	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"failed":null,"skipped":0,"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"skipped":0,"applied_steps":[],"failures":[],"scope":{"tables":null,"unmatched":[]}}`+"\n", stdout)
 
 	// a selected table without changes is still in the scope
 	stdout, _, err = executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve", flagTable, litOrders)
 	require.NoError(t, err)
-	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"failed":null,"skipped":0,`+
+	assert.Equal(t, `{"schema_version":1,"total":0,"applied":0,"skipped":0,"applied_steps":[],"failures":[],`+
 		`"scope":{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"tables/silver/orders.yml"}],"unmatched":[]}}`+"\n", stdout)
 }
 
@@ -295,9 +336,8 @@ func TestJSON_Lifecycle_CreatePlanApplyPlan(t *testing.T) {
 
 	stdout, _, err = executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve")
 	require.NoError(t, err)
-	var r applyJSON
-	decodeSingleJSON(t, stdout, &r)
-	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 1, Applied: 1}, r)
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, wantApplyJSON(1, 1, 0, ""), r)
 
 	// World after apply.
 	m.SetFixture(jsonSilverRef, []*backend.LiveTable{liveOrders("id")})
@@ -327,9 +367,8 @@ func TestJSON_Lifecycle_DropTable(t *testing.T) {
 
 	stdout, _, err = executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve")
 	require.NoError(t, err)
-	var r applyJSON
-	decodeSingleJSON(t, stdout, &r)
-	assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 1, Applied: 1}, r)
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, wantApplyJSON(1, 1, 0, ""), r)
 
 	m.SetFixture(jsonSilverRef, []*backend.LiveTable{liveOrders("id")})
 	stdout, stderr, err := executeCmdSplit("plan", "-t", "dev", "--json")

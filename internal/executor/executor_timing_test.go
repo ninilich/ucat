@@ -128,3 +128,99 @@ func TestFormatDuration(t *testing.T) {
 		assert.Equal(t, tc.want, executor.FormatDuration(tc.d), "%v", tc.d)
 	}
 }
+
+// clockRun applies plan with a counting fake clock (every step takes 1s); hook sees the 1-based step before
+// the backend records it. in is the answer to the prompt, "" means auto-approve.
+func clockRun(ctx context.Context, plan []change.Change, in string, hook func(step int) error) (res executor.Result, calls int, b *hookBackend) {
+	clock := newFakeClock()
+	now := func() time.Time { calls++; return clock.Now() }
+	b = &hookBackend{hook: func(step int, _ context.Context) error {
+		clock.advance(time.Second)
+		if hook == nil {
+			return nil
+		}
+		return hook(step)
+	}}
+	res, _ = executor.Execute(ctx, plan, b, executor.ExecOpts{AutoApprove: in == "", Now: now}, strings.NewReader(in), io.Discard)
+	return res, calls, b
+}
+
+// The clock is read exactly as before the graph: begin, two reads per started step, one at the end. The
+// barrier reads nothing, so plans with and without a barrier follow the same formula. Every step takes 1s.
+func TestExecute_Timing_ClockCallsPerOutcome(t *testing.T) {
+	for name, plan := range graphPlans() {
+		total := len(plan)
+		t.Run(name+"/success", func(t *testing.T) {
+			res, calls, _ := clockRun(context.Background(), plan, "", nil)
+			assert.Equal(t, 2*total+2, calls)
+			assert.Equal(t, time.Duration(total)*time.Second, res.Elapsed)
+			assert.Equal(t, total, res.Applied)
+		})
+		for k := 1; k <= total; k++ {
+			t.Run(fmt.Sprintf("%s/fail at %d", name, k), func(t *testing.T) { checkClockFail(t, plan, k) })
+		}
+		for k := 1; k < total; k++ {
+			t.Run(fmt.Sprintf("%s/interrupted after %d", name, k), func(t *testing.T) { checkClockInterrupt(t, plan, k) })
+		}
+		t.Run(name+"/canceled before the start", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			res, calls, b := clockRun(ctx, plan, "", nil)
+			assert.Zero(t, calls)
+			assert.Empty(t, b.RecordedCalls())
+			assert.Equal(t, total, res.Skipped)
+		})
+		if hasDestructiveStep(plan) {
+			t.Run(name+"/declined", func(t *testing.T) {
+				res, calls, b := clockRun(context.Background(), plan, "no\n", nil)
+				assert.Zero(t, calls, "no clock read before the prompt is answered")
+				assert.Empty(t, b.RecordedCalls())
+				assert.Equal(t, executor.AbortDeclined, res.Aborted)
+			})
+		}
+	}
+}
+
+func checkClockFail(t *testing.T, plan []change.Change, k int) {
+	t.Helper()
+	res, calls, b := clockRun(context.Background(), plan, "", func(step int) error {
+		if step == k {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	assert.Equal(t, 2*k+2, calls)
+	assert.Equal(t, time.Duration(k)*time.Second, res.Elapsed, "the failed step counts")
+	assert.Len(t, b.RecordedCalls(), k-1, "steps after the failed one do not start")
+	assert.Equal(t, k-1, res.Applied)
+	assert.Equal(t, len(plan)-k, res.Skipped)
+	require.Len(t, res.Failures, 1)
+	assert.Equal(t, k, res.Failures[0].Step)
+}
+
+func checkClockInterrupt(t *testing.T, plan []change.Change, k int) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	res, calls, _ := clockRun(ctx, plan, "", func(step int) error {
+		if step == k {
+			cancel()
+		}
+		return nil
+	})
+	assert.Equal(t, 2*k+2, calls)
+	assert.Equal(t, time.Duration(k)*time.Second, res.Elapsed)
+	assert.Equal(t, executor.AbortInterrupted, res.Aborted)
+	assert.Equal(t, k, res.Applied)
+	assert.Equal(t, len(plan)-k, res.Skipped)
+	assert.Empty(t, res.Failures)
+}
+
+func hasDestructiveStep(plan []change.Change) bool {
+	for _, ch := range plan {
+		if ch.IsDestructive() {
+			return true
+		}
+	}
+	return false
+}

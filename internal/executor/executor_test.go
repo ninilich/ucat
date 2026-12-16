@@ -13,6 +13,7 @@ import (
 	"github.com/ninilich/ucat/internal/change"
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/executor"
+	"github.com/ninilich/ucat/internal/planner"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,7 +32,7 @@ func addColChange() change.Change {
 func dropColChange() change.Change {
 	return &change.DropColumnChange{
 		Base:       change.Base{Table: tablePathFixture()},
-		ColumnName: "old_col",
+		ColumnName: colOld,
 	}
 }
 
@@ -47,7 +48,7 @@ func renameTableChange() change.Change {
 func renameColChange() change.Change {
 	return &change.RenameColumnChange{
 		Base:    change.Base{Table: tablePathFixture()},
-		OldName: "old_col",
+		OldName: colOld,
 		NewName: "new_col",
 	}
 }
@@ -374,4 +375,125 @@ func TestExecute_Destructive_ReadErrorIsNotCancel(t *testing.T) {
 	assert.False(t, errors.Is(err, executor.ErrCancelled))
 	assert.EqualError(t, err, "failed to read confirmation: boom")
 	assert.Empty(t, b.RecordedCalls())
+}
+
+// otherTable is a second table, so that the plans below have more than one chain.
+func otherTable() change.TablePath {
+	return change.TablePath{Catalog: litProd, Schema: litSilver, Name: "customers"}
+}
+
+// graphPlans are plans with and without destructive steps; a barrier stands in the middle, at the start,
+// in front of the only step, or nowhere.
+func graphPlans() map[string][]change.Change {
+	a, c := tablePathFixture(), otherTable()
+	return map[string][]change.Change{
+		"no destructive":     {addColOn(a, "x"), renameColChange(), addColOn(c, "y"), addColOn(a, "z")},
+		"barrier in middle":  {addColOn(a, "x"), addColOn(c, "y"), dropColChange(), addColOn(c, "z"), dropTableChange()},
+		"barrier at start":   {dropColChange(), addColOn(c, "y"), dropTableChange()},
+		"only destructive":   {dropTableChange()},
+		"two destructive":    {addColOn(c, "y"), dropColChange(), dropColOn(c)},
+		"single non-destr":   {addColOn(a, "x")},
+		"rename then column": {renameTableChange(), addColOn(a, "x"), dropColChange()},
+	}
+}
+
+func dropColOn(t change.TablePath) change.Change {
+	return &change.DropColumnChange{Base: change.Base{Table: t}, ColumnName: colOld}
+}
+
+// planLines is the stdout the executor prints for plan applied in full on a frozen clock.
+func planLines(plan []change.Change) string {
+	var sb strings.Builder
+	for i, ch := range plan {
+		sb.WriteString(appliedLine(i+1, len(plan), ch) + "\n")
+	}
+	return sb.String()
+}
+
+// The graph changes nothing at one worker: backend calls in the order of the plan, the same lines "[i/N]"
+// (no line and no number for the barrier, N without it), whether Execute or ExecuteGraph is used.
+func TestExecute_Graph_PlanOrderAndOutput(t *testing.T) {
+	for name, plan := range graphPlans() {
+		t.Run(name, func(t *testing.T) {
+			var want []string
+			for _, ch := range plan {
+				want = append(want, ch.Describe())
+			}
+			runs := map[string]func(*backendtest.MockUCBackend, *bytes.Buffer) (executor.Result, error){
+				"Execute": func(b *backendtest.MockUCBackend, out *bytes.Buffer) (executor.Result, error) {
+					return executor.Execute(context.Background(), plan, b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), out)
+				},
+				"ExecuteGraph": func(b *backendtest.MockUCBackend, out *bytes.Buffer) (executor.Result, error) {
+					return executor.ExecuteGraph(context.Background(), planner.BuildGraph(plan), b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), out)
+				},
+			}
+			for run, f := range runs {
+				b := &backendtest.MockUCBackend{}
+				var out bytes.Buffer
+				res, err := f(b, &out)
+				require.NoError(t, err, run)
+				var got []string
+				for _, c := range b.RecordedCalls() {
+					got = append(got, c.Describe)
+				}
+				assert.Equal(t, want, got, "%s: calls in plan order", run)
+				assert.Equal(t, planLines(plan), out.String(), "%s: stdout", run)
+				assert.Equal(t, len(plan), res.Total, run)
+				assert.Equal(t, len(plan), res.Applied, run)
+				assert.Zero(t, res.Skipped, run)
+				assert.Empty(t, res.Failures, run)
+				wantSteps := make([]int, len(plan))
+				for i := range wantSteps {
+					wantSteps[i] = i + 1
+				}
+				assert.Equal(t, wantSteps, res.AppliedSteps, run)
+			}
+		})
+	}
+}
+
+// An empty graph and a nil plan: the zero result, no output, no clock read.
+func TestExecute_Graph_EmptyGraph_NoClock(t *testing.T) {
+	clock := &countingClock{}
+	var out bytes.Buffer
+	res, err := executor.ExecuteGraph(context.Background(), planner.Graph{}, &backendtest.MockUCBackend{}, executor.ExecOpts{Now: clock.Now}, strings.NewReader(""), &out)
+	require.NoError(t, err)
+	assert.Equal(t, executor.Result{}, res)
+	assert.Empty(t, out.String())
+	assert.Zero(t, clock.calls)
+}
+
+// A graph that breaks the rules is a programming error: a panic with a clear message before anything runs
+// (no backend call, no prompt, no clock read).
+func TestExecute_Graph_InvalidGraphPanics(t *testing.T) {
+	plan := []change.Change{addColChange(), addColChange()}
+	for name, tc := range map[string]struct {
+		g    planner.Graph
+		want string
+	}{
+		"dep on itself":         {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 1}, {Step: 2, Deps: []int{1}}}}, "node 1 depends on node 1"},
+		"dep on a higher index": {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 1, Deps: []int{1}}, {Step: 2}}}, "node 0 depends on node 1"},
+		"negative dep":          {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 1}, {Step: 2, Deps: []int{-1}}}}, "node 1 depends on node -1"},
+		"steps out of order":    {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 2}, {Step: 1}}}, "node 0 is step 2, want step 1"},
+		"step number skipped":   {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 1}, {Step: 3}}}, "node 1 is step 3, want step 2"},
+		"too few steps":         {planner.Graph{Steps: plan, Nodes: []planner.Node{{Step: 1}}}, "1 steps in the nodes, 2 changes"},
+		"too many steps":        {planner.Graph{Steps: plan[:1], Nodes: []planner.Node{{Step: 1}, {Step: 2}}}, "2 steps in the nodes, 1 changes"},
+		"no nodes":              {planner.Graph{Steps: plan}, "0 steps in the nodes, 2 changes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &backendtest.MockUCBackend{}
+			clock := &countingClock{}
+			var out bytes.Buffer
+			defer func() {
+				r := recover()
+				require.NotNil(t, r, "must panic")
+				assert.Contains(t, fmt.Sprint(r), "invalid graph")
+				assert.Contains(t, fmt.Sprint(r), tc.want)
+				assert.Empty(t, b.RecordedCalls())
+				assert.Empty(t, out.String())
+				assert.Zero(t, clock.calls)
+			}()
+			_, _ = executor.ExecuteGraph(context.Background(), tc.g, b, executor.ExecOpts{Now: clock.Now}, strings.NewReader(""), &out)
+		})
+	}
 }

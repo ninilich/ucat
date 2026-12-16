@@ -308,7 +308,11 @@ func destructivePlanMock(t *testing.T, tmpDir string) *backendtest.MockUCBackend
 
 // executorResult is the result of an apply of total steps that stopped after applied of them.
 func executorResult(applied, total int) executor.Result {
-	return executor.Result{Total: total, Applied: applied, Skipped: total - applied, Aborted: executor.AbortInterrupted}
+	var steps []int
+	for i := 1; i <= applied; i++ {
+		steps = append(steps, i)
+	}
+	return executor.Result{Total: total, Applied: applied, Skipped: total - applied, AppliedSteps: steps, Aborted: executor.AbortInterrupted}
 }
 
 const cmdProbe = "probe"

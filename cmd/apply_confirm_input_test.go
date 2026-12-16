@@ -45,9 +45,8 @@ func TestApplyPrompt_ReadError_NotACancelAndPrintedOnce(t *testing.T) {
 			const want = "failed to read confirmation: disk on fire"
 			assert.NotContains(t, stdout+stderr, "cancelled")
 			if jsonMode {
-				var r applyJSON
-				decodeSingleJSON(t, stdout, &r)
-				assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 2, Skipped: 2, Aborted: "input_error"}, r, "a failed prompt is no failed step")
+				r := assertApplyJSONInvariants(t, stdout)
+				assert.Equal(t, wantApplyJSON(2, 0, 2, "input_error"), r, "a failed prompt is no failed step")
 				assert.NotContains(t, stdout, want, "the reason is on stderr only")
 				assert.True(t, strings.HasSuffix(stderr, "Error: apply failed: "+want+"\n"), "stderr=%q", stderr)
 				assert.Equal(t, 1, strings.Count(stderr, want))
@@ -74,9 +73,8 @@ func TestApplyPrompt_LongAnswer_DeclinedWithTruncatedEcho(t *testing.T) {
 					assert.Contains(t, stdout+stderr, want)
 					assert.Less(t, len(stdout)+len(stderr), 4096, "output must not carry the whole answer")
 					if jsonMode {
-						var r applyJSON
-						decodeSingleJSON(t, stdout, &r)
-						assert.Equal(t, applyJSON{SchemaVersion: 1, Total: 2, Skipped: 2, Aborted: "declined"}, r)
+						r := assertApplyJSONInvariants(t, stdout)
+						assert.Equal(t, wantApplyJSON(2, 0, 2, "declined"), r)
 						assert.True(t, strings.HasSuffix(stderr, "Error: apply failed: "+want+"\n"), "stderr=%q", stderr)
 						assert.Equal(t, 1, strings.Count(stderr, want))
 					} else {
@@ -123,11 +121,12 @@ func TestApplyPrompt_BadUTF8AndSplitRune_DeclinedAndOutputValid(t *testing.T) {
 				assert.Less(t, len(stdout)+len(stderr), 4096)
 				if jsonMode {
 					assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON: %q", stdout)
-					var r applyJSON
-					decodeSingleJSON(t, stdout, &r)
+					r := assertApplyJSONInvariants(t, stdout)
 					assert.Equal(t, 2, r.Skipped)
 					assert.Equal(t, "declined", r.Aborted)
-					assert.Nil(t, r.Failed)
+					assert.Empty(t, r.Failures)
+					assert.Empty(t, r.AppliedSteps)
+					assert.Contains(t, stdout, `"applied_steps":[],"failures":[],"scope":`)
 					assert.Contains(t, stderr, "apply cancelled by user")
 				}
 			})

@@ -60,12 +60,12 @@ func TestApplyJSON_ExecutionErrorPrintedOnceOnStderr(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, 1, codeOf(err))
 	assert.Equal(t, 1, strings.Count(stderr, "boom"), "stderr=%q", stderr)
-	assert.Equal(t, 1, strings.Count(stdout, "boom"), "the reason is in failed.error of the result JSON")
+	assert.Equal(t, 1, strings.Count(stdout, "boom"), "the reason is in failures[0].error of the result JSON")
 
 	var r applyJSON
 	decodeSingleJSON(t, stdout, &r)
-	require.NotNil(t, r.Failed)
-	assert.Contains(t, r.Failed.Error, "boom")
+	require.Len(t, r.Failures, 1)
+	assert.Contains(t, r.Failures[0].Error, "boom")
 	assert.Equal(t, 1, r.Applied)
 }
 

@@ -20,3 +20,11 @@ func (c *fakeClock) Now() time.Time { return c.t }
 
 // advance moves the clock forward.
 func (c *fakeClock) advance(d time.Duration) { c.t = c.t.Add(d) }
+
+// countingClock counts the reads of Now; the time never moves.
+type countingClock struct{ calls int }
+
+func (c *countingClock) Now() time.Time {
+	c.calls++
+	return epoch
+}

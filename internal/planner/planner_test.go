@@ -19,7 +19,7 @@ func makeChanges() []change.Change {
 		&change.AddColumnChange{Base: change.Base{Table: testPath}, Column: config.Column{Name: "y", Type: typSTRING}},
 		&change.CreateTableChange{Base: change.Base{Table: testPath}, Def: config.Table{Name: "tbl"}},
 		&change.DropTableChange{Base: change.Base{Table: testPath}},
-		&change.AlterColumnChange{Base: change.Base{Table: testPath}, ColumnName: "z", Kind: change.AlterType, OldValue: typINT, NewValue: "BIGINT"},
+		&change.AlterColumnChange{Base: change.Base{Table: testPath}, ColumnName: "z", Kind: change.AlterType, OldValue: typINT, NewValue: typBIGINT},
 	}
 }
 

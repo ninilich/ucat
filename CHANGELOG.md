@@ -6,7 +6,7 @@ changes, not every fix.
 
 ## 1.3.0
 
-What a `plan` or `apply` run compared is now part of its JSON output.
+What a `plan` or `apply` run compared, and which steps `apply` ran, is now part of its JSON output.
 
 ### What changed
 
@@ -14,6 +14,11 @@ What a `plan` or `apply` run compared is now part of its JSON output.
   whole project, or the list of tables picked by `--schema` and `--table` (`catalog`, `schema`, `table`, `file`);
   `unmatched` is a list reserved for files without a table and is empty for now. `schema_version` stays 1; existing
   fields are unchanged.
+- **`apply --json` lists the steps in two new fields.** `applied_steps` is the list of the step numbers that were
+  applied, `failures` the list of failed changes (the same objects as the old `failed`, at most one for now). Both are
+  always arrays, and they come before `scope`. `applied` and `skipped` are unchanged; `schema_version` stays 1.
+- **`failed` in `apply --json` is replaced by `failures`.** The `failed` field is gone: read `failures[0]` instead (an
+  empty list where `failed` was `null`). Check scripts that read `failed`.
 
 ## 1.2.0
 

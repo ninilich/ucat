@@ -209,10 +209,13 @@ When planning fails, no JSON is printed and the exit code is 1.
 `apply --json`:
 
 ```json
-{"schema_version": 1, "total": 4, "applied": 1, "failed": null, "skipped": 3, "aborted": "interrupted", "scope": {"tables": null, "unmatched": []}}
+{"schema_version": 1, "total": 4, "applied": 1, "skipped": 3, "aborted": "interrupted", "applied_steps": [1], "failures": [], "scope": {"tables": null, "unmatched": []}}
 ```
 
-`failed` is `null` or the change as in the plan plus `error`. `aborted` appears only when the run stopped without a failed
+`applied_steps` lists the numbers of the applied steps in ascending order (the same numbers as `step` in `plan --json`).
+`failures` lists the failed changes, each as in the plan plus `error` (at most one for now: the run stops at the first
+failure). Both are always arrays, never `null`. `applied` is the length of `applied_steps`, and `total` is `applied` +
+`skipped` + the length of `failures`. There is no `failed` field: it was replaced by `failures`. `aborted` appears only when the run stopped without a failed
 change: `declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. The plan,
 the progress and the prompt go to stderr. `apply` without `warehouse_id` prints no JSON either.
 

@@ -65,7 +65,7 @@ func TestExecute_Interrupt_BetweenSteps(t *testing.T) {
 
 	require.ErrorIs(t, err, executor.ErrInterrupted)
 	assert.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, executor.Result{Total: 4, Applied: 2, Skipped: 2, Aborted: executor.AbortInterrupted}, res)
+	assert.Equal(t, executor.Result{Total: 4, Applied: 2, Skipped: 2, AppliedSteps: []int{1, 2}, Aborted: executor.AbortInterrupted}, res)
 	assert.Equal(t, []error{nil}, seenErrInStep, "the running step must not see the cancel")
 	assert.Len(t, b.RecordedCalls(), 2)
 	assert.Len(t, appliedLines(out.String()), 2)
@@ -85,7 +85,7 @@ func TestExecute_Interrupt_OnLastStepIsComplete(t *testing.T) {
 	res, err := executor.Execute(ctx, addColPlan(3), b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), io.Discard)
 
 	require.NoError(t, err)
-	assert.Equal(t, executor.Result{Total: 3, Applied: 3}, res)
+	assert.Equal(t, executor.Result{Total: 3, Applied: 3, AppliedSteps: []int{1, 2, 3}}, res)
 	assert.Len(t, b.RecordedCalls(), 3)
 }
 
@@ -102,7 +102,7 @@ func TestExecute_Interrupt_OnFirstStep(t *testing.T) {
 	res, err := executor.Execute(ctx, addColPlan(2), b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), io.Discard)
 
 	require.ErrorIs(t, err, executor.ErrInterrupted)
-	assert.Equal(t, executor.Result{Total: 2, Applied: 1, Skipped: 1, Aborted: executor.AbortInterrupted}, res)
+	assert.Equal(t, executor.Result{Total: 2, Applied: 1, Skipped: 1, AppliedSteps: []int{1}, Aborted: executor.AbortInterrupted}, res)
 }
 
 // A context canceled before the first step: no step runs, every step is skipped.
@@ -186,7 +186,9 @@ func TestExecute_Interrupt_FailedStepWins(t *testing.T) {
 	var applyErr *executor.ApplyError
 	require.ErrorAs(t, err, &applyErr)
 	assert.NotErrorIs(t, err, executor.ErrInterrupted)
-	assert.Equal(t, 2, res.Failed.Step)
+	require.Len(t, res.Failures, 1)
+	assert.Equal(t, 2, res.Failures[0].Step)
+	assert.Equal(t, []int{1}, res.AppliedSteps)
 	assert.Equal(t, 1, res.Applied)
 	assert.Equal(t, 2, res.Skipped)
 	assert.Empty(t, res.Aborted)
@@ -204,9 +206,51 @@ func TestExecute_Interrupt_AfterConfirmation(t *testing.T) {
 	res, err := executor.Execute(ctx, plan, b, executor.ExecOpts{Now: frozenNow}, strings.NewReader("yes\n"), io.Discard)
 
 	require.ErrorIs(t, err, executor.ErrInterrupted)
-	assert.Equal(t, executor.Result{Total: 3, Applied: 1, Skipped: 2, Aborted: executor.AbortInterrupted}, res)
+	assert.Equal(t, executor.Result{Total: 3, Applied: 1, Skipped: 2, AppliedSteps: []int{1}, Aborted: executor.AbortInterrupted}, res)
 }
 
 type readerFunc func(p []byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// A cancel that comes while the last step before the barrier runs: the barrier is not a step, so the
+// interruption counts on the destructive step after it (Skipped = Total - Applied), nothing failed.
+func TestExecute_Interrupt_BeforeBarrier(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := &hookBackend{hook: func(step int, _ context.Context) error {
+		if step == 2 { // the last non-destructive step
+			cancel()
+		}
+		return nil
+	}}
+	plan := []change.Change{addColChange(), addColChange(), dropColChange(), dropTableChange()}
+	var out bytes.Buffer
+	res, err := executor.Execute(ctx, plan, b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), &out)
+
+	require.ErrorIs(t, err, executor.ErrInterrupted)
+	assert.Equal(t, executor.Result{Total: 4, Applied: 2, Skipped: 2, AppliedSteps: []int{1, 2}, Aborted: executor.AbortInterrupted}, res)
+	assert.Len(t, b.RecordedCalls(), 2, "no destructive step starts after the cancel")
+	assert.NotContains(t, out.String(), "[3/4]")
+}
+
+// The last non-destructive step fails: the barrier is never released, the destructive steps stay skipped.
+func TestExecute_Graph_FailBeforeBarrier_DestructiveSkipped(t *testing.T) {
+	b := &failOnNthBackend{MockUCBackend: &backendtest.MockUCBackend{}, n: 2}
+	plan := []change.Change{addColChange(), addColChange(), dropColChange(), dropTableChange()}
+	var out bytes.Buffer
+	res, err := executor.Execute(context.Background(), plan, b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), &out)
+
+	var applyErr *executor.ApplyError
+	require.ErrorAs(t, err, &applyErr)
+	assert.Same(t, plan[1], applyErr.Change)
+	assert.Equal(t, 2, b.count, "no destructive step is attempted")
+	assert.Equal(t, 4, res.Total)
+	assert.Equal(t, 1, res.Applied)
+	assert.Equal(t, 2, res.Skipped)
+	assert.Equal(t, []int{1}, res.AppliedSteps)
+	require.Len(t, res.Failures, 1)
+	assert.Equal(t, 2, res.Failures[0].Step)
+	assert.Contains(t, out.String(), "[2/4] failed in")
+	assert.NotContains(t, out.String(), "[3/4]")
+}

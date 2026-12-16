@@ -1,5 +1,5 @@
 // Package planner orders changes so that every statement is valid when it runs
-// (for example renames before column changes, drops last).
+// (for example renames before column changes, drops last) and builds the graph of their dependencies.
 package planner
 
 import (
