@@ -426,6 +426,12 @@ func TestExecute_Graph_PlanOrderAndOutput(t *testing.T) {
 				"ExecuteGraph": func(b *backendtest.MockUCBackend, out *bytes.Buffer) (executor.Result, error) {
 					return executor.ExecuteGraph(context.Background(), planner.BuildGraph(plan), b, executor.ExecOpts{AutoApprove: true, Now: frozenNow}, strings.NewReader(""), out)
 				},
+				"Parallelism 0": func(b *backendtest.MockUCBackend, out *bytes.Buffer) (executor.Result, error) {
+					return executor.Execute(context.Background(), plan, b, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 0}, strings.NewReader(""), out)
+				},
+				"Parallelism 1": func(b *backendtest.MockUCBackend, out *bytes.Buffer) (executor.Result, error) {
+					return executor.Execute(context.Background(), plan, b, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 1}, strings.NewReader(""), out)
+				},
 			}
 			for run, f := range runs {
 				b := &backendtest.MockUCBackend{}
@@ -448,7 +454,54 @@ func TestExecute_Graph_PlanOrderAndOutput(t *testing.T) {
 				}
 				assert.Equal(t, wantSteps, res.AppliedSteps, run)
 			}
+			checkParallelMatchesSequential(t, plan)
 		})
+	}
+}
+
+// With three workers and no failure the result is the same as with one: the same steps applied, no failure,
+// every step line there (in the order of completion, so compared as a set), every call made. A plan of one step
+// has one worker whatever the Parallelism is: its output is the one of the sequential run, without the intro line.
+func checkParallelMatchesSequential(t *testing.T, plan []change.Change) {
+	t.Helper()
+	seq := &backendtest.MockUCBackend{}
+	var seqOut bytes.Buffer
+	seqRes, err := executor.Execute(context.Background(), plan, seq, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 1}, strings.NewReader(""), &seqOut)
+	require.NoError(t, err)
+
+	par := &backendtest.MockUCBackend{}
+	var parOut bytes.Buffer
+	parRes, err := executor.Execute(context.Background(), plan, par, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 3}, strings.NewReader(""), &parOut)
+	require.NoError(t, err)
+
+	seqRes.Elapsed, parRes.Elapsed = 0, 0
+	assert.Equal(t, seqRes, parRes, "same Result")
+	describes := func(b *backendtest.MockUCBackend) []string {
+		var got []string
+		for _, c := range b.RecordedCalls() {
+			got = append(got, c.Table+" "+c.Describe)
+		}
+		return got
+	}
+	assert.ElementsMatch(t, describes(seq), describes(par), "same calls")
+
+	parLines := strings.Split(strings.TrimSuffix(parOut.String(), "\n"), "\n")
+	if len(plan) == 1 {
+		assert.Equal(t, seqOut.String(), parOut.String(), "one step: one worker, the sequential output")
+		return
+	}
+	intro := fmt.Sprintf("Running up to %d steps at a time; each line is printed when its step finishes, so the order can differ from the plan.", min(3, len(plan)))
+	require.NotEmpty(t, parLines)
+	assert.Equal(t, intro, parLines[0])
+	assert.ElementsMatch(t, strings.Split(strings.TrimSuffix(seqOut.String(), "\n"), "\n"), parLines[1:], "the same step lines")
+}
+
+// Workers is the number of steps that run at the same time: at least 1, at most the number of steps.
+func TestWorkers(t *testing.T) {
+	for _, tc := range []struct{ parallelism, steps, want int }{
+		{0, 5, 1}, {-3, 5, 1}, {1, 5, 1}, {4, 5, 4}, {5, 5, 5}, {8, 3, 3}, {4, 0, 1}, {1000000, 2, 2},
+	} {
+		assert.Equal(t, tc.want, executor.Workers(tc.parallelism, tc.steps), "Workers(%d, %d)", tc.parallelism, tc.steps)
 	}
 }
 

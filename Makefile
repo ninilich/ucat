@@ -1,4 +1,4 @@
-.PHONY: build test test-smoke test-live lint snapshot clean
+.PHONY: build test test-race test-smoke test-live lint snapshot clean
 
 # Version info for local builds; goreleaser (snapshot/release) sets its own via .goreleaser.yml.
 COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null) && { [ -z "$$(git status --porcelain 2>/dev/null)" ] && echo $$c || echo $$c-dirty; } || echo none)
@@ -10,6 +10,10 @@ build:
 
 test:
 	go test ./...
+
+# The data race detector on the packages that run code at the same time (parallel apply).
+test-race:
+	go test -race -count=1 ./internal/executor/... ./internal/planner/... ./internal/backend/... ./cmd/...
 
 test-smoke:
 	test-scripts/smoke/run.sh

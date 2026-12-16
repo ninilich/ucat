@@ -39,7 +39,9 @@ ucat manages **managed tables** of Unity Catalog:
 9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.**
    A new column goes where `new_column_position` says (see [Project layout](project-layout.md)). See
    [Gotchas](concepts.md#gotchas).
-10. **`apply` is sequential.** One statement at a time. See [CI/CD](ci-cd.md#large-projects) for large projects.
+10. **`apply` runs one statement at a time by default.** `apply_parallelism` (ucat 1.3.0 or newer) or `--parallelism N`
+    runs several at once for different tables; the changes of one table keep their order. See
+    [CI/CD](ci-cd.md#large-projects) for large projects.
     `--files-from` compares only the listed tables: a table whose file is not in the list is not looked at, a live table
     that is not in the YAML is never touched, and a deleted file is not detected. ucat still reads every managed table of
     each schema that has a selected table. See [Commands](commands.md#file-lists).

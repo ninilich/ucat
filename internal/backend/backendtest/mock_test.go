@@ -19,14 +19,15 @@ type testChange struct {
 	describe    string
 	sql         string
 	destructive bool
+	table, key  string
 }
 
 func (c *testChange) Type() change.Kind     { return c.ct }
 func (c *testChange) Describe() string      { return c.describe }
 func (c *testChange) SQL() string           { return c.sql }
 func (c *testChange) IsDestructive() bool   { return c.destructive }
-func (c *testChange) TableName() string     { return "" }
-func (c *testChange) GroupKey() string      { return "" }
+func (c *testChange) TableName() string     { return c.table }
+func (c *testChange) GroupKey() string      { return c.key }
 func (c *testChange) Detail() change.Detail { return change.Detail{} }
 
 var (
@@ -109,6 +110,72 @@ func TestMockBackend_ApplyError(t *testing.T) {
 	// second call: error is consumed, should return nil
 	err2 := m.ApplyChange(context.Background(), ch)
 	assert.NoError(t, err2)
+}
+
+// The call keeps the table and the group key of the change (RecordedCalls lists the calls in the order they
+// entered); the hook runs outside the mutex (it may block and may call the mock), MaxInFlight counts the calls
+// that are inside at the same time, a pending SetApplyError wins over the hook, SetApplyErrorFor is kept.
+func TestMockBackend_ApplyHookInFlightAndErrorRules(t *testing.T) {
+	ctx := context.Background()
+	m := &backendtest.MockUCBackend{}
+	c1 := &testChange{ct: change.AddColumn, describe: "add column a", table: "t1", key: "k1"}
+	c2 := &testChange{ct: change.AddColumn, describe: "add column b", table: "t2", key: "k2"}
+	assert.Zero(t, m.MaxInFlight())
+
+	// two calls blocked in the hook at once; the hook reads the mock without a deadlock
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	var seenInHook []int
+	m.SetApplyHook(func(context.Context, change.Change) error {
+		entered <- struct{}{}
+		<-release
+		return nil
+	})
+	done := make(chan error, 2)
+	for _, c := range []change.Change{c1, c2} {
+		go func() { done <- m.ApplyChange(ctx, c) }()
+	}
+	<-entered
+	<-entered
+	seenInHook = append(seenInHook, len(m.RecordedCalls()), m.MaxInFlight()) // both would hang if the hook held the mutex
+	close(release)
+	require.NoError(t, <-done)
+	require.NoError(t, <-done)
+	assert.Equal(t, []int{2, 2}, seenInHook)
+	assert.Equal(t, 2, m.MaxInFlight())
+	keys := []string{m.RecordedCalls()[0].Key, m.RecordedCalls()[1].Key}
+	assert.ElementsMatch(t, []string{"k1", "k2"}, keys)
+	for _, call := range m.RecordedCalls() {
+		assert.Contains(t, []string{"t1", "t2"}, call.Table)
+	}
+
+	// the number of calls that were in at the same time, not the number of calls: sequential calls stay at one
+	seq := &backendtest.MockUCBackend{}
+	for range 3 {
+		require.NoError(t, seq.ApplyChange(ctx, c1))
+	}
+	assert.Equal(t, 1, seq.MaxInFlight())
+
+	// the hook's error is the result; a pending SetApplyError wins and the hook is not called then
+	hookErr, onceErr := errors.New("from hook"), errors.New("once")
+	calls := 0
+	h := &backendtest.MockUCBackend{}
+	h.SetApplyHook(func(context.Context, change.Change) error { calls++; return hookErr })
+	h.SetApplyError(onceErr)
+	assert.ErrorIs(t, h.ApplyChange(ctx, c1), onceErr)
+	assert.Zero(t, calls)
+	assert.ErrorIs(t, h.ApplyChange(ctx, c1), hookErr)
+	h.SetApplyHook(nil)
+	assert.NoError(t, h.ApplyChange(ctx, c1), "nil removes the hook")
+
+	// SetApplyErrorFor is persistent and picks by the change
+	r := &backendtest.MockUCBackend{}
+	ruleErr := errors.New("rule")
+	r.SetApplyErrorFor(func(c change.Change) bool { return c.TableName() == "t2" }, ruleErr)
+	for range 2 {
+		assert.ErrorIs(t, r.ApplyChange(ctx, c2), ruleErr, "not consumed")
+	}
+	assert.NoError(t, r.ApplyChange(ctx, c1))
+	assert.Len(t, r.RecordedCalls(), 3, "failed calls are recorded too")
 }
 
 // LiveOf spells the live side like a definition: an unset nullable is true, resolved names are the

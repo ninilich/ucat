@@ -139,9 +139,10 @@ Two ways, both explicit:
 
 ## Large projects
 
-`plan` and `pull` read one list call per schema, and their time barely grows with the number of tables. `apply` runs the
+`plan` and `pull` read one list call per schema, and their time barely grows with the number of tables. By default `apply` runs the
 statements one after another (about 1.6 s for a simple `CREATE TABLE` on a serverless 2X-Small warehouse), so a first
-apply of a thousand tables takes tens of minutes. `--schema` and `--table` apply a part by name. Two `ucat` processes
+apply of a thousand tables takes tens of minutes. `apply_parallelism` or `--parallelism N` makes it run several at once
+(see below). `--schema` and `--table` apply a part by name. Two `ucat` processes
 with different selectors can run in parallel (measured: about 2x with two processes and about 4x with four), with service
 principal credentials. For a pull request, give `plan` and `apply` the list of the files it changed with `--files-from`:
 only those tables are compared and changed.
@@ -174,4 +175,33 @@ git diff --name-only --relative --diff-filter=d origin/main... | ucat apply -t d
 
 `apply --files-from -` needs `--auto-approve`, because stdin carries the list. See [Commands](commands.md#file-lists).
 
-Parallel `apply` inside ucat is planned, see the [Roadmap](../ROADMAP.md).
+### Parallel apply
+
+`apply_parallelism: 4` in `ucat.yml` or in a target file, or `ucat apply --parallelism 4` for one run, lets `apply` run up
+to 4 changes at the same time. The flag wins over the target, the target over `ucat.yml`; the default is 1. A prod target
+can ask for more than dev when its warehouse is bigger. This is a way to try, not a promise of speed: how much it helps
+depends on the warehouse, and the numbers of ucat itself are not measured yet.
+
+- **What runs together.** Changes of different tables. The changes of one table keep their order, and a drop
+  (`DROP COLUMN`, `DROP TABLE`) starts only after every change that is not a drop is done (drops of different tables can run together).
+- **The warehouse sets the limit.** It runs only so many statements at once and queues the rest. A statement in the queue
+  uses up ucat's 30-minute wait, and a value above what the warehouse can run puts statements in the queue instead of
+  making the run faster. Start with a small value and look at the step times.
+- **Requests.** A short statement is one request (ucat waits up to 50 seconds for it, without polling). A longer one is
+  polled every 2 seconds; the client of the Databricks SDK allows 15 requests per second, which matters only when many
+  long statements run at once.
+- **Reading is not faster.** `plan` and the read before `apply` stay one list call per schema; `apply_parallelism` does not
+  change them.
+- **A repeated request.** The SDK repeats a request after a network error, also the one that sends a statement, so in
+  theory a statement can run twice (a second `ADD COLUMN` fails with "already exists"). The more requests, the more likely.
+  After a failure run `ucat plan` to see the state.
+- **A failure.** After the first failed change no new change starts, the running ones are finished, and every failed change
+  is in the output and in `failures` of `--json`. Run `apply` again to continue.
+- **Ctrl+C.** ucat waits for the running statements (each up to 30 minutes) and starts no new one. A second signal ends
+  the process at once and can leave up to N statements running on the warehouse; run `ucat plan` afterwards.
+- **Output.** Step lines come in the order the steps finish, `[i/N]` is the number of the step in the plan. For a script,
+  read `apply --json`. `Apply complete in` is the wall-clock time.
+- **Versions.** `apply_parallelism` needs ucat 1.3.0 or newer; older versions reject the key.
+
+Running several `ucat` processes with different selectors, as above, still works; measurements of the threads of one
+process will be added here.

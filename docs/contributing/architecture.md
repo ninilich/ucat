@@ -17,7 +17,7 @@ LoadConfig -> ValidateLocal -> DiffSchema -> planner.Plan -> preflight.Run -> ex
 - **Plan** (`internal/planner`): stable ordering of the changes and the graph of their dependencies (a chain per
   table, a barrier before the destructive steps).
 - **Preflight** (`internal/preflight`): checks that can fail later, for example a column drop without column mapping.
-- **Execute** (`internal/executor`): runs `Change.SQL()` one by one through the backend, with progress, timing and
+- **Execute** (`internal/executor`): runs `Change.SQL()` through the backend with one worker in plan order, or in parallel with `apply_parallelism`, with progress, timing and
   interruption handling. It returns a `Result` (total, applied, skipped, applied steps, failures, aborted).
 - **Output** (`internal/output`): plan text, JSON, progress.
 

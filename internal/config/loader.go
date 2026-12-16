@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ninilich/ucat/internal/diag"
@@ -186,7 +187,7 @@ func extraDocumentWarning(path string, data []byte, dec *yaml.Decoder) diag.Diag
 	if line > 0 {
 		loc = fmt.Sprintf("%s:%d", path, line)
 	}
-	if len(next.Content) == 1 && next.Content[0].Kind == yaml.ScalarNode && next.Content[0].Tag == "!!null" && next.Content[0].Value == "" {
+	if len(next.Content) == 1 && next.Content[0].Kind == yaml.ScalarNode && next.Content[0].Tag == yamlNull && next.Content[0].Value == "" {
 		return nil
 	}
 	return diag.Diagnostics{{Severity: diag.Warning, Summary: "the file has a second YAML document (after ---): it is ignored, only the first document is read", Location: loc}}
@@ -196,7 +197,9 @@ func extraDocumentWarning(path string, data []byte, dec *yaml.Decoder) diag.Diag
 // project root, "/"-separated); data is the raw file for callers that need it after decoding.
 // A read error and every decode error come back as Error diagnostics: the read error as
 // "failed to read <rel>: <reason>", so every YAML file reports an unreadable file the same way.
-func readYAML(root, path string, v any) (rel string, data []byte, diags diag.Diagnostics) {
+// Each of checks looks at the raw text before the strict decode; when one of them reports an error,
+// the decode is not run (a check covers what the decode would accept silently or word badly).
+func readYAML(root, path string, v any, checks ...func(rel string, data []byte) diag.Diagnostics) (rel string, data []byte, diags diag.Diagnostics) {
 	rel = relPath(root, path)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -206,6 +209,11 @@ func readYAML(root, path string, v any) (rel string, data []byte, diags diag.Dia
 			Location: rel,
 		})
 		return rel, nil, diags
+	}
+	for _, check := range checks {
+		if d := check(rel, data); d.HasError() {
+			return rel, data, d
+		}
 	}
 	return rel, data, decodeStrict(rel, data, v)
 }
@@ -246,6 +254,124 @@ func keyLine(data []byte, path ...string) int {
 		node = next
 	}
 	return line
+}
+
+// yamlNull is the YAML tag of a null value ("~", "null" or nothing).
+const yamlNull = "!!null"
+
+// keyNode returns the key node and the value node of a top-level key in YAML data, or nils when the
+// text is not a YAML mapping or has no such key. An alias value is followed to the node it names, and
+// so are "<<" merge keys, as the decode does.
+func keyNode(data []byte, key string) (k, v *yaml.Node) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return nil, nil
+	}
+	return mappingKey(doc.Content[0], key, 0)
+}
+
+// maxMergeDepth stops a lookup through nested merge keys; the decode of such a file fails on its own.
+const maxMergeDepth = 32
+
+// resolveAlias returns the node an alias names, or node itself when it is not an alias.
+func resolveAlias(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		return node.Alias
+	}
+	return node
+}
+
+// explicitKey finds key among the written keys of a mapping node, not looking into "<<" merges.
+func explicitKey(node *yaml.Node, key string) (k, v *yaml.Node) {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i], resolveAlias(node.Content[i+1])
+		}
+	}
+	return nil, nil
+}
+
+// mergedMappings lists the nodes the "<<" keys of a mapping node stand for, in order: a mapping, an
+// alias to one, or the items of a list of those.
+func mergedMappings(node *yaml.Node) []*yaml.Node {
+	var out []*yaml.Node
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].ShortTag() != "!!merge" {
+			continue
+		}
+		src := resolveAlias(node.Content[i+1])
+		if src.Kind == yaml.SequenceNode {
+			out = append(out, src.Content...)
+		} else {
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
+// mappingKey finds key in a mapping node: an explicit key first, then the "<<" merges (a mapping, an
+// alias to one, or a list of those; an earlier one wins), as yaml does.
+func mappingKey(node *yaml.Node, key string, depth int) (k, v *yaml.Node) {
+	node = resolveAlias(node)
+	if node.Kind != yaml.MappingNode || depth > maxMergeDepth {
+		return nil, nil
+	}
+	if k, v = explicitKey(node, key); k != nil {
+		return k, v
+	}
+	for _, item := range mergedMappings(node) {
+		if k, v = mappingKey(item, key, depth+1); k != nil {
+			return k, v
+		}
+	}
+	return nil, nil
+}
+
+// applyParallelismKey is the key of the largest number of changes "ucat apply" runs at once.
+const applyParallelismKey = "apply_parallelism"
+
+// applyParallelismDiags checks apply_parallelism of ucat.yml or a target file on the YAML node: it must
+// be a whole number of 1 or more. The decode into *int would take 2.5 as 2 and "~" or an empty value as
+// "not set", and would word a string or a bool differently, so every other value gets this one message.
+// A text that is not YAML is left to the decode.
+func applyParallelismDiags(rel string, data []byte) diag.Diagnostics {
+	k, v := keyNode(data, applyParallelismKey)
+	if k == nil || validParallelism(v) {
+		return nil
+	}
+	return diag.Diagnostics{{
+		Severity: diag.Error,
+		Summary:  fmt.Sprintf("%s must be a whole number of 1 or more (got %s)", applyParallelismKey, describeYAMLValue(v)),
+		Location: fmt.Sprintf("%s:%d", rel, k.Line),
+	}}
+}
+
+// validParallelism reports whether n is an integer scalar of 1 or more that fits an int.
+func validParallelism(n *yaml.Node) bool {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" {
+		return false
+	}
+	var p int
+	return n.Decode(&p) == nil && p >= 1
+}
+
+// describeYAMLValue renders a rejected value for the message: a number as written, a string quoted,
+// a bool as written, an empty value or ~ as null, a list or a mapping by its kind.
+func describeYAMLValue(n *yaml.Node) string {
+	switch n.Kind {
+	case yaml.SequenceNode:
+		return "a list"
+	case yaml.MappingNode:
+		return "a mapping"
+	default:
+	}
+	switch n.ShortTag() {
+	case "!!str":
+		return strconv.Quote(n.Value)
+	case yamlNull:
+		return "null"
+	}
+	return n.Value
 }
 
 // keyItems returns the nodes of the sequence under a top-level key, or nil when it is not found.
@@ -290,7 +416,7 @@ func pullTblPropertiesEntries(data []byte, key string, list []string) []string {
 		if it.Kind == yaml.AliasNode && it.Alias != nil {
 			it = it.Alias
 		}
-		if it.Tag == "!!null" {
+		if it.Tag == yamlNull {
 			out = append(out, "")
 		} else {
 			out = append(out, it.Value)
@@ -390,7 +516,7 @@ func schemaNameDiags(rel string, data []byte, schemas map[string]SchemaConfig, p
 func LoadProject(root string) (ProjectConfig, diag.Diagnostics) {
 	var cfg ProjectConfig
 
-	rel, data, diags := readYAML(root, filepath.Join(root, ProjectFile), &cfg)
+	rel, data, diags := readYAML(root, filepath.Join(root, ProjectFile), &cfg, applyParallelismDiags)
 	if diags.HasError() {
 		return cfg, diags
 	}
@@ -514,7 +640,7 @@ func LoadTarget(root, targetName string) (TargetConfig, diag.Diagnostics) {
 		return cfg, diag.Diagnostics{d}
 	}
 
-	rel, data, diags := readYAML(root, filepath.Join(root, filepath.FromSlash(TargetFile(targetName))), &cfg)
+	rel, data, diags := readYAML(root, filepath.Join(root, filepath.FromSlash(TargetFile(targetName))), &cfg, applyParallelismDiags)
 	if diags.HasError() {
 		return cfg, diags
 	}

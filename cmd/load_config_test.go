@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -455,4 +456,56 @@ func TestLoadConfig_WorkingDirectoryError(t *testing.T) {
 		assert.Empty(t, out.String(), args)
 		assert.Empty(t, errOut.String(), args)
 	}
+}
+
+// A bad apply_parallelism is an error of every command that reads the project (ucat.yml) or the target
+// (targets/<t>.yml, only when -t is given): exit code 1, the message with the file and the line of the key on
+// stderr, nothing on stdout, no backend. The key is not looked at by commands that do not read that file.
+func TestLoadConfig_ApplyParallelism_ErrorOnEveryCommand(t *testing.T) {
+	const msg = "error: apply_parallelism must be a whole number of 1 or more (got "
+	files := map[string]struct {
+		project, target string
+		file            string
+		failed          string
+	}{
+		pathProjectFile: {"project: testproj\napply_parallelism: %s\n", "", pathProjectFile + ":2", "Error: failed to load project config"},
+		"target":        {"", "workspace:\n  warehouse_id: wh123\napply_parallelism: %s\n", "targets/dev.yml:3", `Error: failed to load target "dev"`},
+	}
+	commands := map[string][]string{
+		cmdValidate:  {cmdValidate, "-t", litDev},
+		cmdPlan:      {cmdPlan, "-t", litDev},
+		cmdApply:     {cmdApply, "-t", litDev, flagAutoApprove},
+		cmdPull:      {cmdPull, "-t", litDev, flagCatalog, litMain, flagSchema, litSilver},
+		cmdDrop:      {cmdDrop, "-t", litDev, flagSchema, litSilver, flagTable, litOrders, flagAutoApprove},
+		"plan json":  {cmdPlan, "-t", litDev, flagJSON},
+		"apply json": {cmdApply, "-t", litDev, flagJSON, flagAutoApprove},
+	}
+	for fname, f := range files {
+		for cname, args := range commands {
+			for value, shown := range map[string]string{"0": "0", "-2": "-2", valFraction: valFraction, `abc`: `"abc"`, "": "null"} {
+				t.Run(fname+"/"+cname+"/"+value, func(t *testing.T) {
+					opts := projectOpts{Files: map[string]string{pathSilverOrders: tableYAMLOf(litOrders, litSilver)}}
+					if f.project != "" {
+						opts.Project = fmt.Sprintf(f.project, value)
+					} else {
+						opts.Target = fmt.Sprintf(f.target, value)
+					}
+					newProject(t, opts)
+					spy := useSpy(t, newSpy(nil))
+
+					stdout, stderr, err := executeCmdSplit(args...)
+					require.Error(t, err)
+					assert.Equal(t, 1, codeOf(err))
+					assert.Empty(t, stdout)
+					assert.Equal(t, []string{msg + shown + ") (" + f.file + ")"}, errorLines(stderr))
+					assert.Equal(t, f.failed[len("Error: "):], err.Error())
+					spy.assertUntouched(t)
+				})
+			}
+		}
+	}
+	// validate without -t does not read the target: its bad key is not its business
+	newProject(t, projectOpts{Target: "workspace: {}\napply_parallelism: 0\n", Files: map[string]string{pathSilverOrders: tableYAMLOf(litOrders, litSilver)}})
+	_, err := executeCmd(cmdValidate)
+	assert.NoError(t, err)
 }

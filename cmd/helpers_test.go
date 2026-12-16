@@ -164,10 +164,11 @@ func useStdinReader(t *testing.T, r io.Reader) {
 // applied change and injects failures. Zero value of every knob = pass-through to the mock.
 type spyBackend struct {
 	*backendtest.MockUCBackend
-	forbidden                                       *testing.T         // non-nil: ListTables, ApplyChange and CheckWarehouse fail this test
-	listErr                                         error              // every ListTables call fails with this error
-	failList                                        *backend.SchemaRef // ListTables fails (assert.AnError) for this schema only
-	failApplyOn                                     int                // the n-th (1-based) ApplyChange call fails
+	forbidden                                       *testing.T               // non-nil: ListTables, ApplyChange and CheckWarehouse fail this test
+	listErr                                         error                    // every ListTables call fails with this error
+	failList                                        *backend.SchemaRef       // ListTables fails (assert.AnError) for this schema only
+	failApplyOn                                     int                      // the n-th (1-based) ApplyChange call fails
+	failApplyFor                                    func(change.Change) bool // ApplyChange fails for the changes it picks (for runs with several workers, where the n-th call is not fixed)
 	mu                                              sync.Mutex
 	factoryCalls, listCalls, applyCalls, checkCalls int
 	propsCalls                                      int // GetTableProperties calls (preflight)
@@ -245,7 +246,7 @@ func (b *spyBackend) ApplyChange(ctx context.Context, ch change.Change) error {
 	if b.onApply != nil {
 		b.onApply(ctx)
 	}
-	if n == b.failApplyOn {
+	if n == b.failApplyOn || (b.failApplyFor != nil && b.failApplyFor(ch)) {
 		return errors.New("statement FAILED: boom")
 	}
 	err := b.MockUCBackend.ApplyChange(ctx, ch)

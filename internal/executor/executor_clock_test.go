@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"sync/atomic"
 	"time"
 )
 
@@ -26,5 +27,13 @@ type countingClock struct{ calls int }
 
 func (c *countingClock) Now() time.Time {
 	c.calls++
+	return epoch
+}
+
+// syncCountingClock counts the reads of Now like countingClock, but may be read by several goroutines.
+type syncCountingClock struct{ calls atomic.Int64 }
+
+func (c *syncCountingClock) Now() time.Time {
+	c.calls.Add(1)
 	return epoch
 }

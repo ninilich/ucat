@@ -2,6 +2,10 @@ package config_test
 
 // Test literals that recur in this package: one name per value, so a contract string is spelled once.
 const (
+	litNullShown                  = "null"
+	litQuoted4                    = `"4"`
+	litFraction                   = "2.5"
+	litFloat4                     = "4.0"
 	litDev                        = "dev"
 	litEmptyWorkspace             = "workspace: {}\n"
 	litEnvHost                    = "https://e"

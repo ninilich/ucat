@@ -54,7 +54,8 @@ When you add a test:
 
 - Open an issue first for anything bigger than a small fix, so we can agree on the approach.
 - Run `go build ./...`, `go vet ./...`, `gofmt -l .`, `make lint`, `go test ./...` and `make test-smoke`. Also
-  `go test -race -shuffle=on -count=3 ./...` for changes in concurrent code.
+  `go test -race -shuffle=on -count=3 ./...` for changes in concurrent code (`make test-race` runs the race detector on the packages
+  of the parallel `apply`; CI runs it too).
 - Add tests. A good test fails when the code it covers is broken: try breaking the code on purpose.
 - Do not use `//nolint`. Fix the cause or discuss it in the pull request.
 - Golden files (`testdata/*.golden`) are changed only on purpose; explain the diff in the pull request.

@@ -131,17 +131,39 @@ ucat apply -t dev
 ucat apply -t prod --auto-approve
 ucat apply -t prod --schema silver
 ucat apply -t dev --files-from changed.txt
+ucat apply -t prod --auto-approve --parallelism 4
 ```
 
-Plans, runs the preflight checks, asks for confirmation if the plan has a destructive change, and runs the changes one by
-one as SQL on the target's warehouse. The first failure stops the run with exit code 1. Each step line shows its
-duration: `[3/12] applied in 1.6s: ...`.
+Plans, runs the preflight checks, asks for confirmation if the plan has a destructive change, and runs the changes as SQL
+on the target's warehouse, one at a time by default (several at once with `--parallelism`, see below). The first failure
+stops the run with exit code 1. Each step line shows its duration: `[3/12] applied in 1.6s: ...`.
 
-Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table`, `--files-from` (as in `plan`).
+Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table`, `--files-from` (as in `plan`) and
+`--parallelism N`.
 
-**Ctrl+C or SIGTERM:** the running step is finished (a statement is not cut in the middle), no new step starts, ucat
-prints `interrupted after step i/N; k steps not applied` and exits with 130. A second signal ends the process at once.
-Run `apply` again to continue: the state is read live.
+**Parallel apply.** `--parallelism N`, or `apply_parallelism` in `targets/<t>.yml` or `ucat.yml`, runs up to N changes
+at the same time. The value is the flag, else the target, else `ucat.yml`, else 1 (one at a time, as before); it must be a
+whole number of 1 or more, and there is no upper limit. Never more changes run at once than the plan has steps. What
+runs in parallel is limited by the order of the plan:
+
+- the changes of one table keep their order (a rename, then the properties and column changes of the renamed table);
+  only the changes of different tables run at the same time;
+- a destructive change (`DROP COLUMN`, `DROP TABLE`) starts only after every change of the plan that is not a drop is done (drops of different tables can run together).
+
+With more than one change at a time ucat prints `Running up to N steps at a time; ...` first, and each step line is
+printed when its step finishes, so the lines may not follow the plan; `[i/N]` is still the number of the step in the plan
+(the same number as `step` in `plan --json`). `Apply complete in ...` is the real (wall-clock) time. After the first
+failed change no new change starts; the changes that are running are finished, and every failed change is reported: one
+line each in the error (`apply failed: 3 of 6 changes applied, 2 failed, 1 not started`) and in `failures` of
+`--json`. A failed run is continued by running `apply` again. `apply_parallelism` needs ucat 1.3.0 or newer: older
+versions reject the key. A bigger N does not mean a faster run, see [CI/CD](ci-cd.md#large-projects).
+
+**Ctrl+C or SIGTERM:** the running steps are finished (a statement is not cut in the middle), no new step starts, ucat
+prints `interrupted after step i/N; k steps not applied` (with `--parallelism`: `interrupted; i of N steps applied, k
+steps not applied`) and exits with 130; if a running step failed, the exit code is 1. With `--parallelism` ucat waits for
+all running statements, and each can take up to 30 minutes. A second signal ends the process at once and can leave up to N
+statements running on the warehouse: run `ucat plan` to see what is done. Run `apply` again to continue: the state is read
+live.
 
 **Without a terminal** and without `--auto-approve`, a plan with a destructive change is not applied (`apply cancelled`,
 exit code 1).
@@ -204,9 +226,9 @@ includes it. A property named exactly `none` or `all` can only be selected with 
 | Code | Meaning |
 |---|---|
 | 0 | Success. `plan --detailed-exitcode`: no changes |
-| 1 | Error, or the destructive prompt was declined |
+| 1 | Error (also a failed step in an interrupted `apply`), or the destructive prompt was declined |
 | 2 | `plan --detailed-exitcode`: changes present |
-| 130 | Interrupted by Ctrl+C or SIGTERM |
+| 130 | Interrupted by Ctrl+C or SIGTERM, with no failed step |
 
 ## Output streams
 
@@ -260,10 +282,12 @@ When planning fails, no JSON is printed and the exit code is 1.
 ```
 
 `applied_steps` lists the numbers of the applied steps in ascending order (the same numbers as `step` in `plan --json`).
-`failures` lists the failed changes, each as in the plan plus `error` (at most one for now: the run stops at the first
-failure). Both are always arrays, never `null`. `applied` is the length of `applied_steps`, and `total` is `applied` +
-`skipped` + the length of `failures`. There is no `failed` field: it was replaced by `failures`. `aborted` appears only when the run stopped without a failed
-change: `declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. The plan,
+`failures` lists the failed changes, each as in the plan plus `error` (at most one with `apply_parallelism` 1, because the
+run stops at the first failure; with more, every failed step, ascending by `step`). Both are always arrays, never `null`. `applied` is the length of `applied_steps`, and `total` is `applied` +
+`skipped` + the length of `failures`. There is no `failed` field: it was replaced by `failures`. `aborted` appears when the run stopped before its end:
+`declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. `interrupted` can
+come together with a non-empty `failures` when several steps run at once and one fails while the signal arrives; the exit
+code is then 1. The plan,
 the progress and the prompt go to stderr. `apply` without `warehouse_id` prints no JSON either.
 
 `scope` says what was compared, and it is the last field of both documents. `tables` is `null` when the whole project was

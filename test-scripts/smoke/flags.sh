@@ -178,4 +178,45 @@ expect_out "files-from tables_dir outside" '--files-from requires tables_dir ins
 run validate
 expect_not_out "tables_dir outside, validate" '--files-from'
 
+# ---------------------------------------------------------------- v1.3.0 --parallelism
+# The flag exists only on apply and is checked first: before the project is read and before any
+# connection (the host does not resolve, so a run that got past the check would fail otherwise).
+new_project parallelism
+PAR_MSG='--parallelism must be a whole number of 1 or more'
+run apply -t dev --parallelism 0
+expect_exit "parallelism 0" 1
+expect_out "parallelism 0" "Error: $PAR_MSG (got 0)"
+run apply -t dev --parallelism -1 --auto-approve
+expect_exit "parallelism -1" 1
+expect_out "parallelism -1" "Error: $PAR_MSG (got -1)"
+run apply -t dev --parallelism -1 --json
+expect_exit "parallelism -1 --json" 1
+if [ -z "$OUT" ]; then _pass "parallelism -1 --json" "stdout is empty"; else _fail "parallelism -1 --json" "stdout is empty"; fi
+run apply --parallelism 0
+expect_exit "parallelism 0 without -t" 1
+expect_out "parallelism 0 without -t" "Error: $PAR_MSG (got 0)"
+run apply -t dev --parallelism abc
+expect_exit "parallelism abc" 1
+expect_out "parallelism abc" 'invalid argument "abc" for "--parallelism" flag'
+run apply -t dev --parallelism 2.5
+expect_exit "parallelism 2.5" 1
+expect_out "parallelism 2.5" 'invalid argument "2.5" for "--parallelism" flag'
+# the flag is not on the other commands
+for c in plan validate "pull -t dev" "drop -t dev" init version; do
+  # shellcheck disable=SC2086
+  run $c --parallelism 2
+  expect_exit "$c --parallelism" 1
+  expect_out "$c --parallelism" 'unknown flag: --parallelism'
+done
+# help: only apply mentions it
+run apply --help
+expect_exit "apply --help" 0
+expect_out "apply --help" '--parallelism'
+for c in plan validate pull drop init version; do
+  run "$c" --help
+  expect_not_out "$c --help" '--parallelism'
+done
+run --help
+expect_not_out "root --help" '--parallelism'
+
 summary

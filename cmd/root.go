@@ -44,6 +44,7 @@ type flags struct {
 	detailedExitCode                           bool
 	selSchemas, selTables                      []string // --schema and --table of plan and apply
 	filesFrom                                  string   // --files-from of plan and apply
+	parallelism                                int      // --parallelism of apply; 0 until given
 }
 
 // addTargetFlag binds -t/--target to c; the commands that talk to a target (plan, apply, pull, drop,

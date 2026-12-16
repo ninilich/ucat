@@ -125,7 +125,7 @@ A destructive plan asks for `yes`, or `--auto-approve` in CI.
 2. **Diff** the YAML against the live state: a list of changes.
 3. **Order** the changes (create and rename first, then properties, column changes, drops).
 4. **Preflight**: check what can fail later (for example a column drop without column mapping).
-5. **Apply**: run the SQL one change at a time on the warehouse. The first failure stops the run and the exit code is 1.
+5. **Apply**: run the SQL one change at a time on the warehouse (several at once with `apply_parallelism`). The first failure stops the run and the exit code is 1.
 
 The state is live, so a run that stopped halfway is continued by running `apply` again.
 

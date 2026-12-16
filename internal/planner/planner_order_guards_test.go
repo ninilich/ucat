@@ -286,13 +286,78 @@ func TestBuildGraph_allKindsShuffled_PlanOrderAndShape(t *testing.T) {
 
 		sorted := planner.Plan(in)
 		assertGraphShape(t, sorted, planner.BuildGraph(sorted))
+		assertEveryReadyOrderIsValid(t, sorted, rng)
 		// Any order of steps works the same way: the graph does not need a sorted plan.
 		assertGraphShape(t, snapshot, planner.BuildGraph(snapshot))
 		assert.Equal(t, snapshot, in, "the input is not changed")
 
 		clean := planner.Plan(append([]change.Change{}, nonDestructive...))
 		assertGraphShape(t, clean, planner.BuildGraph(clean))
+		assertEveryReadyOrderIsValid(t, clean, rng)
 	}
+}
+
+// assertEveryReadyOrderIsValid is the safety of a parallel executor in miniature: it runs the graph of plan
+// many times, each time picking a random node among the ready ones (what a scheduler with several workers
+// may do), and checks every such order: the steps of one table in plan order, no destructive step before a
+// non-destructive one, every step after the nodes it depends on.
+func assertEveryReadyOrderIsValid(t *testing.T, plan []change.Change, rng *rand.Rand) {
+	t.Helper()
+	g := planner.BuildGraph(plan)
+	for run := 0; run < 50; run++ {
+		order := randomReadyOrder(t, g, rng)
+		require.Len(t, order, len(plan), "every step runs")
+		lastOfTable := map[string]int{}
+		seenDestructive := false
+		for _, step := range order {
+			ch := plan[step-1]
+			assert.Greater(t, step, lastOfTable[ch.GroupKey()], "the steps of %s run in plan order", ch.GroupKey())
+			lastOfTable[ch.GroupKey()] = step
+			if ch.IsDestructive() {
+				seenDestructive = true
+			} else {
+				assert.False(t, seenDestructive, "step %d is not destructive but runs after a destructive one", step)
+			}
+		}
+	}
+}
+
+// randomReadyOrder runs g by picking a random ready node each time and returns the numbers of the steps in the
+// order they ran; a node that runs before one of its dependencies fails the test.
+func randomReadyOrder(t *testing.T, g planner.Graph, rng *rand.Rand) []int {
+	t.Helper()
+	remaining := make([]int, len(g.Nodes))
+	dependents := make([][]int, len(g.Nodes))
+	var ready []int
+	for i, n := range g.Nodes {
+		remaining[i] = len(n.Deps)
+		for _, d := range n.Deps {
+			dependents[d] = append(dependents[d], i)
+		}
+		if remaining[i] == 0 {
+			ready = append(ready, i)
+		}
+	}
+	var order []int
+	done := map[int]bool{}
+	for len(ready) > 0 {
+		k := rng.Intn(len(ready))
+		i := ready[k]
+		ready = append(ready[:k], ready[k+1:]...)
+		for _, d := range g.Nodes[i].Deps {
+			require.True(t, done[d], "node %d ran before its dependency %d", i, d)
+		}
+		done[i] = true
+		if g.Nodes[i].Step != 0 {
+			order = append(order, g.Nodes[i].Step)
+		}
+		for _, d := range dependents[i] {
+			if remaining[d]--; remaining[d] == 0 {
+				ready = append(ready, d)
+			}
+		}
+	}
+	return order
 }
 
 func TestBuildGraph_BarrierPositionsAndChains(t *testing.T) {

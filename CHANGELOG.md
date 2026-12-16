@@ -6,10 +6,17 @@ changes, not every fix.
 
 ## 1.3.0
 
-What a `plan` or `apply` run compared, and which steps `apply` ran, is now part of its JSON output.
+What a `plan` or `apply` run compared, and which steps `apply` ran, is now part of its JSON output, and `apply` can run
+several changes at once.
 
 ### What changed
 
+- **`apply_parallelism` and `--parallelism N`.** `apply` runs up to N changes at the same time. N is `--parallelism`,
+  else `apply_parallelism` in `targets/<t>.yml`, else in `ucat.yml`, else 1 (one at a time, as before). The changes of
+  one table keep their order, and drops start after all changes that are not drops. After the first failed change no new change
+  starts, the running ones finish, and every failed change is reported (`failures` in `--json`, one line each in the
+  error, a multi-line text instead of the one-line text of a sequential run). Step lines appear when a step finishes. Ctrl+C waits for all running statements. The value must be a whole
+  number of 1 or more. See [Commands](docs/commands.md#apply) and [CI/CD](docs/ci-cd.md#large-projects).
 - **`--files-from` for `plan` and `apply`.** `ucat plan -t dev --files-from changed.txt` compares only the tables whose
   files are listed (one path per line, relative to the project root; `-` reads stdin), for example the files of a pull
   request from `git diff --name-only --relative --diff-filter=d origin/main...`. A change in `ucat.yml`, `catalogs/` or
@@ -23,10 +30,18 @@ What a `plan` or `apply` run compared, and which steps `apply` ran, is now part 
   `file`); `unmatched` lists the files of a `--files-from` list that define no table (empty otherwise). `schema_version` stays 1; existing
   fields are unchanged.
 - **`apply --json` lists the steps in two new fields.** `applied_steps` is the list of the step numbers that were
-  applied, `failures` the list of failed changes (the same objects as the old `failed`, at most one for now). Both are
+  applied, `failures` the list of failed changes (the same objects as the old `failed`; at most one unless `apply_parallelism` is above 1). Both are
   always arrays, and they come before `scope`. `applied` and `skipped` are unchanged; `schema_version` stays 1.
 - **`failed` in `apply --json` is replaced by `failures`.** The `failed` field is gone: read `failures[0]` instead (an
   empty list where `failed` was `null`). Check scripts that read `failed`.
+
+### Good to know
+
+- ucat 1.2.x and older do not know `apply_parallelism` and reject a `ucat.yml` or a target file that has it. Upgrade
+  everyone who uses the project together. `ucat init` does not write the key.
+- In `apply --json`, `aborted: "interrupted"` can now come together with `failures` (a running step failed while the
+  signal arrived); the exit code is then 1.
+- No speed-up is promised: how much a bigger N helps depends on the warehouse. See [CI/CD](docs/ci-cd.md#large-projects).
 
 ## 1.2.0
 

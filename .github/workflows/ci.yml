@@ -41,6 +41,16 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  race:
+    name: Race (parallel apply)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./internal/executor/... ./internal/planner/... ./internal/backend/... ./cmd/...
+
   smoke:
     name: Smoke
     runs-on: ubuntu-latest

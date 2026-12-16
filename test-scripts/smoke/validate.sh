@@ -172,5 +172,47 @@ printf 'project: smoke\ntables_dir: '"'tables\\prod'"'\n' >ucat.yml
 run validate
 expect_out "E8 relative normalized" 'warning: tables_dir "tables/prod" not found'
 
+# ---------------------------------------------------------------- v1.3.0 apply_parallelism
+# A whole number of 1 or more is valid; anything else is ONE error with the file and the line of the key,
+# in ucat.yml (validate) and in a target (validate -t). Other values of the same kind are covered by the unit tests.
+PAR='apply_parallelism must be a whole number of 1 or more (got'
+new_project par_yml
+for pair in '0|0' '-2|-2' '2.5|2.5' '"4"|"4"' 'abc|"abc"' 'true|true' '~|null' '[1]|a list'; do
+  v="${pair%%|*}"
+  shown="${pair#*|}"
+  printf 'project: smoke\ntables_dir: tables\napply_parallelism: %s\n' "$v" >ucat.yml
+  run validate
+  expect_exit "apply_parallelism $v" 1
+  expect_out "apply_parallelism $v" "error: $PAR $shown) (ucat.yml:3)"
+  expect_out "apply_parallelism $v" 'Error: failed to load project config'
+  expect_count "apply_parallelism $v" 'apply_parallelism must be' 1
+done
+for v in 1 4 0x10; do
+  printf 'project: smoke\ntables_dir: tables\napply_parallelism: %s\n' "$v" >ucat.yml
+  run validate
+  expect_exit "apply_parallelism $v valid" 0
+  expect_not_out "apply_parallelism $v valid" 'apply_parallelism must be'
+done
+# the same in a target (line 4), seen by validate -t and plan -t, not by validate without -t
+new_project par_target
+for v in 0 2.5 abc; do
+  printf 'workspace:\n  host: https://smoke.invalid\n  warehouse_id: smoke-dummy-wh\napply_parallelism: %s\n' "$v" >targets/dev.yml
+  shown="$v"
+  [ "$v" = abc ] && shown='"abc"'
+  for cmd in "validate -t dev" "plan -t dev"; do
+    # shellcheck disable=SC2086
+    run $cmd
+    expect_exit "target apply_parallelism $v / $cmd" 1
+    expect_out "target apply_parallelism $v / $cmd" "error: $PAR $shown) (targets/dev.yml:4)"
+    expect_out "target apply_parallelism $v / $cmd" 'Error: failed to load target "dev"'
+  done
+done
+run validate
+expect_exit "target apply_parallelism, validate without -t" 0
+printf 'workspace:\n  host: https://smoke.invalid\n  warehouse_id: smoke-dummy-wh\napply_parallelism: 3\n' >targets/dev.yml
+# a valid value loads: validate -t goes on to the live check (no credentials here, so it fails there, not on the key)
+run validate -t dev
+expect_not_out "target apply_parallelism 3 valid" 'apply_parallelism must be'
+expect_not_out "target apply_parallelism 3 valid" 'failed to load target'
 
 summary

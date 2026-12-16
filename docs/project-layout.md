@@ -26,6 +26,7 @@ A second YAML document in a file (after `---`) is ignored, with a warning.
 project: my-platform
 tables_dir: tables          # where the table files are; relative to the project root; default "tables"
 new_column_position: end    # where a new column of an existing table goes: end (default) or declared
+apply_parallelism: 4        # up to this many changes at once in apply; default 1; needs ucat 1.3.0+
 pull_tblproperties:         # keys or masks (trailing *) that pull writes; used by pull only
   - owner
   - quality.*
@@ -45,9 +46,18 @@ cleaning (`./tables` and `tables/` are `tables`). Only those two runs fail on a 
 | `project` | no | Name of the project, for people |
 | `tables_dir` | no | Where the table files are; default `tables` |
 | `new_column_position` | no | Where a new column of an existing table goes: `end` (default) or `declared`, after the column written before it in the table file (`FIRST` if it is the first one). See [Concepts](concepts.md#gotchas) |
+| `apply_parallelism` | no | The largest number of changes `apply` runs at the same time; a whole number of 1 or more; default 1. A target can override it. Needs ucat 1.3.0 or newer |
 | `pull_tblproperties` | no | List of tblproperties keys or masks (a trailing `*`) that `pull` writes to the table files when `--tblproperties` is not given |
 | `workspace.host` | no | Workspace URL; a target can override it |
 | `workspace.warehouse_id` | no | Default SQL warehouse; a target can override it |
+
+`apply_parallelism` must be a whole number of 1 or more. Anything else (`0`, `-1`, `2.5`, a string, `true`, an empty value
+or `~`, a list) is an error: `apply_parallelism must be a whole number of 1 or more (got 0)`, with the line in `ucat.yml`
+(or in the target file); every command that reads the project (`validate`, `plan`, `apply`, `pull`, `drop`) fails on it.
+The value used is `--parallelism` (only `apply`), else the target's key, else the key of `ucat.yml`, else 1. `ucat init`
+does not write the key. ucat 1.2.x and older reject a `ucat.yml` or a target file that has this key (unknown key), so
+upgrade everyone who uses the project together; the same holds for `new_column_position` and `pull_tblproperties`. See
+[Commands](commands.md#apply).
 
 `pull_tblproperties` has no effect on `plan` and `apply`. The flag `--tblproperties` replaces the list for one run
 (`--tblproperties none` writes nothing). These are errors in the list, reported with the line of the entry: an empty
@@ -108,6 +118,7 @@ of the catalog file, so their environments share one catalog: `plan`, `apply` an
 |---|---|---|
 | `workspace.host` | no | Workspace URL of this environment |
 | `workspace.warehouse_id` | no | SQL warehouse; needed for `apply` and `drop` |
+| `apply_parallelism` | no | The largest number of changes `apply` runs at the same time (whole number of 1 or more); overrides `ucat.yml`. Needs ucat 1.3.0 or newer |
 | `catalogs.<logical>.uc_name` | no | The real catalog of this environment |
 | `catalogs.<logical>.schemas.<s>.uc_name` | no | Per-schema override |
 

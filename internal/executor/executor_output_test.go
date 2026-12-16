@@ -159,3 +159,56 @@ func TestExecute_Output_EmptyPlan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, out.String())
 }
+
+// With more than one worker one intro line says that the lines come in the order of completion; its number
+// is the real number of workers, min(Parallelism, steps). With one worker (Parallelism 0 or 1, or a plan of
+// one step) there is no such line. After the confirmation prompt, never before it; a declined prompt prints
+// none.
+func TestExecute_Output_ParallelIntroLine(t *testing.T) {
+	const introPrefix = "Running up to "
+	intro := func(w int) string {
+		return fmt.Sprintf("%s%d steps at a time; each line is printed when its step finishes, so the order can differ from the plan.", introPrefix, w)
+	}
+	for name, tc := range map[string]struct {
+		steps, parallelism, workers int
+	}{
+		"parallelism 0":           {3, 0, 1},
+		"parallelism 1":           {3, 1, 1},
+		"parallelism 2":           {4, 2, 2},
+		"more than steps":         {3, 8, 3},
+		"one step, parallelism 8": {1, 8, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			_, err := executor.Execute(context.Background(), indepPlan(tc.steps), &backendtest.MockUCBackend{},
+				executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: tc.parallelism}, strings.NewReader(""), &out)
+			require.NoError(t, err)
+			text := out.String()
+			if tc.workers == 1 {
+				assert.NotContains(t, text, introPrefix)
+				assert.Equal(t, tc.steps, strings.Count(text, "applied in 0ms"))
+				return
+			}
+			assert.Equal(t, 1, strings.Count(text, introPrefix), "exactly one intro line")
+			assert.True(t, strings.HasPrefix(text, intro(tc.workers)+"\n"), "the intro comes first: %q", text)
+		})
+	}
+
+	plan := []change.Change{addColOn(tablePathFixture(), "x"), addColOn(otherTable(), "y"), dropColOn(otherTable())}
+	t.Run("after the prompt", func(t *testing.T) {
+		var out bytes.Buffer
+		_, err := executor.Execute(context.Background(), plan, &backendtest.MockUCBackend{},
+			executor.ExecOpts{Now: frozenNow, Parallelism: 2}, strings.NewReader(answerYes), &out)
+		require.NoError(t, err)
+		text := out.String()
+		prompt, first, line := strings.Index(text, "Type 'yes' to confirm"), strings.Index(text, introPrefix), strings.Index(text, "  [")
+		assert.True(t, prompt >= 0 && prompt < first && first < line, "prompt, intro, step lines: %q", text)
+	})
+	t.Run("declined prompt", func(t *testing.T) {
+		var out bytes.Buffer
+		_, err := executor.Execute(context.Background(), plan, &backendtest.MockUCBackend{},
+			executor.ExecOpts{Now: frozenNow, Parallelism: 2}, strings.NewReader("no\n"), &out)
+		require.Error(t, err)
+		assert.NotContains(t, out.String(), introPrefix)
+	})
+}

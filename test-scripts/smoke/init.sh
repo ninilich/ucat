@@ -42,5 +42,9 @@ expect_file_has "E5 dev,prod" targets/prod.yml 'w2'
 expect_file_has "E5 dev,prod" ucat.yml 'proj'
 expect_file_has "v120 init" ucat.yml 'new_column_position: declared'
 expect_out "E5 dev,prod" 'ucat pull -t dev'
+# v1.3.0: init never writes apply_parallelism, in no file
+OUT="$(cat ucat.yml targets/dev.yml targets/prod.yml catalogs/main.yml)"
+ERR=""
+expect_not_out "v130 init apply_parallelism" 'apply_parallelism'
 
 summary

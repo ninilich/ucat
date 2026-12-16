@@ -272,6 +272,36 @@ func TestApplyJSON_FailureOnSecond(t *testing.T) {
 	assert.Contains(t, stdout, `"skipped":1,"applied_steps":[1],"failures":[`)
 }
 
+// Four workers, two failed steps: failures lists both, ascending by step, applied_steps ascend, the counters add
+// up, scope is last, the code is 1 and stderr has the counters with a line per failed step. (One worker keeps
+// the old text, see TestApplyJSON_FailureOnSecond.)
+func TestApplyJSON_Parallel_TwoFailures(t *testing.T) {
+	b, _ := fourTablesProject(t, "", "")
+	b.failApplyFor = failTables("b", "d")
+
+	stdout, stderr, err := executeCmdSplit("apply", "-t", "dev", "--json", "--auto-approve", argParallelism, "4")
+	require.Error(t, err)
+	assert.Equal(t, 1, codeOf(err))
+
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, 4, r.Total)
+	assert.Equal(t, 2, r.Applied)
+	assert.Zero(t, r.Skipped)
+	assert.Empty(t, r.Aborted)
+	require.Len(t, r.Failures, 2, "every failed step, not only the first")
+	assert.Less(t, r.Failures[0].Step, r.Failures[1].Step)
+	assert.ElementsMatch(t, []string{"b", "d"}, []string{r.Failures[0].Table, r.Failures[1].Table})
+	for _, f := range r.Failures {
+		assert.Contains(t, f.Error, "boom")
+		assert.Equal(t, "add_column", f.Op)
+	}
+	assert.ElementsMatch(t, []int{1, 2, 3, 4}, append(append([]int{}, r.AppliedSteps...), r.Failures[0].Step, r.Failures[1].Step))
+	assert.Equal(t, scopeAllJSON, scopeOf(t, stdout))
+	assert.Contains(t, stderr, "apply failed: 2 of 4 changes applied, 2 failed\n")
+	assert.Equal(t, 2, strings.Count(stderr, "] failed in "), "the progress goes to stderr with --json")
+	assert.NotContains(t, stdout, "apply failed")
+}
+
 func TestApplyJSON_DeclinedPrompt(t *testing.T) {
 	tmpDir := setupPlanProject(t)
 	m := destructivePlanMock(t, tmpDir)

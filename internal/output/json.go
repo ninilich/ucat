@@ -122,8 +122,8 @@ func PrintJSON(w io.Writer, changes []change.Change, scope Scope) error {
 }
 
 // applyJSON is the apply result: Applied and Skipped count steps, AppliedSteps are the numbers of the
-// applied steps and Failures the changes that failed (at most one for now), both always arrays. A
-// declined or unreadable confirmation skips everything, fails nothing and sets Aborted ("declined" or
+// applied steps and Failures the changes that failed (one with apply_parallelism 1, every failed step
+// with more), both always arrays. A declined or unreadable confirmation skips everything, fails nothing and sets Aborted ("declined" or
 // "input_error"); an interrupt (Ctrl+C, SIGTERM) sets Aborted "interrupted" and skips the steps that were
 // not started; the field is absent in every other result. Scope is always the last field.
 type applyJSON struct {

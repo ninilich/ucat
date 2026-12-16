@@ -1,5 +1,6 @@
 // Package executor applies a plan: it asks for confirmation when needed, runs the
-// changes through a backend one by one and reports progress and partial failures.
+// changes through a backend (in plan order, or several at a time when the graph allows it) and reports
+// progress and partial failures.
 package executor
 
 import (
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +50,15 @@ type ExecOpts struct {
 	AutoApprove bool
 	// Now is the clock of the step durations; nil means time.Now. Tests inject their own.
 	Now func() time.Time
+	// Parallelism is the largest number of steps that run at the same time; a value below 1 counts as 1.
+	// See Workers.
+	Parallelism int
+}
+
+// Workers is the number of steps that run at the same time for the given Parallelism and number of
+// steps: at least 1, at most steps.
+func Workers(parallelism, steps int) int {
+	return max(1, min(parallelism, steps))
 }
 
 // Failure is the change that stopped an apply: Step is its 1-based position in the plan (the i of
@@ -62,7 +73,7 @@ type Failure struct {
 const (
 	AbortDeclined    = "declined"    // the prompt was answered with anything but yes, or had no input (EOF)
 	AbortInputError  = "input_error" // reading the answer failed
-	AbortInterrupted = "interrupted" // the context was canceled (Ctrl+C, SIGTERM): the running step finished, the rest did not start
+	AbortInterrupted = "interrupted" // the context was canceled (Ctrl+C, SIGTERM): the running steps finished, the rest did not start
 )
 
 // Result is what an apply did, by plan step. AppliedSteps are the numbers of the steps that succeeded,
@@ -76,13 +87,15 @@ type Result struct {
 	Skipped int
 	// AppliedSteps are the 1-based numbers of the applied steps, ascending; nil when none was applied.
 	AppliedSteps []int
-	// Failures are the failed steps, ascending by Step; nil when none failed. The apply stops at the
-	// first failure, so there is at most one for now.
+	// Failures are the failed steps, ascending by Step; nil when none failed. The apply stops starting
+	// steps at the first failure: with Parallelism 1 there is at most one failure, with more every step
+	// that was running at that time and failed is listed.
 	Failures []Failure
 	// Aborted is AbortDeclined or AbortInputError when the confirmation stopped the apply before any
-	// step ran (Skipped = Total, no failures), AbortInterrupted when the context was canceled (Applied
-	// steps ran, Skipped = Total - Applied, no failures); empty otherwise. A cancel that comes when no
-	// step is left is not an interruption: the apply is complete.
+	// step ran (Skipped = Total, no failures), AbortInterrupted when the context was canceled before a
+	// step could start; empty otherwise. An interrupted apply can have failures too (Parallelism above
+	// 1: a step that was already running failed). A cancel that comes when no step is left to start,
+	// or after a failure stopped the starts, is not an interruption.
 	Aborted string
 	// Elapsed is the time the steps took (from the first step to the last one that ran), by the Now
 	// clock; the wait for the confirmation is not included. It is not part of the --json result.
@@ -95,18 +108,25 @@ func Execute(ctx context.Context, plan []change.Change, b backend.UCBackend, opt
 }
 
 // ExecuteGraph applies the steps of g to the backend, always the ready node with the smallest index
-// first (a node is ready when its dependencies are done), so the steps run in the order of the plan.
-// If the plan contains destructive changes and AutoApprove is false, it prompts the user for
-// confirmation. Fails fast on first error: the failed change is reported on out as
-// "[i/N] failed in <time>: ..." and returned as an *ApplyError (and in Result.Failures), the reason is
-// not printed here. Returns the result by step and an error on failure or user decline; a declined
-// prompt leaves every step skipped and Result.Failures empty. The error is the *ApplyError of the first
-// failure if there is one, else ErrInterrupted if the run was interrupted, else nil.
+// first (a node is ready when its dependencies are done). With one worker (see Workers) the steps run
+// one by one in the order of the plan; with more, up to that many ready steps run at the same time and
+// the lines of the steps are printed when they finish. If the plan contains destructive changes and
+// AutoApprove is false, it prompts the user for confirmation. Fails fast on the first error: no new
+// step starts, the running ones are finished, every failed change is reported on out as
+// "[i/N] failed in <time>: ..." and returned in Result.Failures, the reason is not printed here.
+// Returns the result by step and an error on failure or user decline; a declined prompt leaves every
+// step skipped and Result.Failures empty. The error is the *ApplyError of the failure with the lowest
+// step number if there is one, else ErrInterrupted if the run was interrupted, else nil.
 //
-// A canceled ctx (Ctrl+C) never interrupts a running change: the step is executed on a context that
-// is not canceled with ctx, so the DDL is not cut in the middle, and the cancel is looked at between
-// steps. The steps that have not started stay skipped, Result.Aborted is AbortInterrupted and the
-// error is ErrInterrupted. A cancel while the prompt waits for the answer ends the wait the same way.
+// One goroutine, the caller's, owns the Result and out: the workers only call the backend and the clock
+// and hand their outcome over a channel. A panic of a worker is recovered there and raised again in the
+// caller's goroutine after the running steps are finished.
+//
+// A canceled ctx (Ctrl+C) never interrupts a running change: the steps are executed on a context that
+// is not canceled with ctx, so the DDL is not cut in the middle, and the cancel is looked at before each
+// step starts. The steps that have not started stay skipped, Result.Aborted is AbortInterrupted and
+// (without a failure) the error is ErrInterrupted. A cancel while the prompt waits for the answer ends
+// the wait the same way.
 //
 // A barrier node (Step 0) runs nothing, prints nothing and does not read the clock. An invalid graph (a
 // dependency on a node that is not before it, steps not numbered 1..N in order) is a programming error
@@ -137,25 +157,32 @@ func ExecuteGraph(ctx context.Context, g planner.Graph, b backend.UCBackend, opt
 		}
 	}
 
+	workers := Workers(opts.Parallelism, total)
+	if workers > 1 {
+		_, _ = fmt.Fprintf(out, "Running up to %d steps at a time; each line is printed when its step finishes, so the order can differ from the plan.\n", workers)
+	}
+
 	begin := now()
 	// The running change must not be cut by the cancel of ctx; it keeps the values of ctx.
-	r := runner{g: g, b: b, now: now, stepCtx: context.WithoutCancel(ctx), out: out, res: &res}
+	r := runner{g: g, b: b, now: now, stepCtx: context.WithoutCancel(ctx), out: out, res: &res, workers: workers}
 	interrupted := r.run(ctx)
 	res.Skipped = total - res.Applied - len(res.Failures)
 	res.Elapsed = now().Sub(begin)
+	if interrupted {
+		res.Aborted = AbortInterrupted
+	}
 	switch {
 	case len(res.Failures) > 0:
 		f := res.Failures[0]
 		return res, &ApplyError{Change: f.Change, Err: f.Err}
 	case interrupted:
-		res.Aborted = AbortInterrupted
 		return res, ErrInterrupted
 	}
 	return res, nil
 }
 
-// runner is the state of one ExecuteGraph run after the prompt: the graph, the readiness of its nodes
-// and the result it fills.
+// runner is the state of one ExecuteGraph run after the prompt: the graph, the number of workers and
+// the result it fills. Only the goroutine that calls run touches res and out.
 type runner struct {
 	g       planner.Graph
 	b       backend.UCBackend
@@ -163,64 +190,165 @@ type runner struct {
 	stepCtx context.Context
 	out     io.Writer
 	res     *Result
+	workers int // Workers(Parallelism, steps)
 }
 
-// run executes the nodes, the ready one with the smallest index first, until none is left, a step fails
-// or ctx is canceled before a step; it reports the cancel.
+// stepDone is the outcome of one step, handed from the worker to the scheduler. A panicked step carries
+// the recovered value in pv.
+type stepDone struct {
+	node, step int
+	took       string
+	err        error
+	panicked   bool
+	pv         any
+}
+
+// schedule is the readiness of the graph nodes and the steps in flight; the scheduler goroutine owns it.
+type schedule struct {
+	r           *runner
+	remaining   []int   // unfinished dependencies per node
+	dependents  [][]int // the nodes that wait for a node
+	ready       []int   // nodes whose dependencies are done and that did not start yet
+	results     chan stepDone
+	running     int
+	stopped     bool // a step failed or panicked: no new step starts
+	interrupted bool // the cancel of ctx was seen before a step could start
+	panics      []stepDone
+}
+
+func newSchedule(r *runner) *schedule {
+	n := len(r.g.Nodes)
+	s := &schedule{
+		r:          r,
+		remaining:  make([]int, n),
+		dependents: make([][]int, n),
+		// room for every worker: a worker never blocks on the hand-over
+		results: make(chan stepDone, r.workers),
+	}
+	for i, node := range r.g.Nodes {
+		s.remaining[i] = len(node.Deps)
+		for _, d := range node.Deps {
+			s.dependents[d] = append(s.dependents[d], i)
+		}
+		if s.remaining[i] == 0 {
+			s.ready = append(s.ready, i)
+		}
+	}
+	return s
+}
+
+// release marks node i done: the nodes that waited only for it become ready.
+func (s *schedule) release(i int) {
+	for _, d := range s.dependents[i] {
+		if s.remaining[d]--; s.remaining[d] == 0 {
+			s.ready = append(s.ready, d)
+		}
+	}
+}
+
+// run executes the nodes, the ready one with the smallest index first, up to workers steps at the same
+// time, until none is left to start or a step fails or ctx is canceled before a step; the steps that
+// are running are always waited for. It reports the cancel.
 func (r *runner) run(ctx context.Context) (interrupted bool) {
-	remaining := make([]int, len(r.g.Nodes))
-	dependents := make([][]int, len(r.g.Nodes))
-	var ready []int
-	for i, n := range r.g.Nodes {
-		remaining[i] = len(n.Deps)
-		for _, d := range n.Deps {
-			dependents[d] = append(dependents[d], i)
+	s := newSchedule(r)
+	for {
+		s.startReady(ctx)
+		if s.running == 0 {
+			break
 		}
-		if remaining[i] == 0 {
-			ready = append(ready, i)
-		}
+		s.collect()
 	}
-	release := func(i int) {
-		for _, d := range dependents[i] {
-			if remaining[d]--; remaining[d] == 0 {
-				ready = append(ready, d)
-			}
-		}
-	}
-	for len(ready) > 0 {
-		i := popMin(&ready)
-		step := r.g.Nodes[i].Step
-		if step == 0 { // a barrier is not a step: nothing to run, print or time
-			release(i)
+	slices.Sort(r.res.AppliedSteps)
+	slices.SortFunc(r.res.Failures, func(a, b Failure) int { return a.Step - b.Step })
+	s.repanic()
+	return s.interrupted
+}
+
+// startReady starts ready steps while there is a free worker. A barrier (Step 0) is released at once: it
+// runs nothing, prints nothing, does not read the clock and does not look at ctx.
+func (s *schedule) startReady(ctx context.Context) {
+	for !s.stopped && !s.interrupted && s.running < s.r.workers && len(s.ready) > 0 {
+		i := popMin(&s.ready)
+		step := s.r.g.Nodes[i].Step
+		if step == 0 {
+			s.release(i)
 			continue
 		}
 		if ctx.Err() != nil {
-			return true
+			s.interrupted = true
+			return
 		}
-		if !r.step(step) {
-			return false
-		}
-		release(i)
+		s.running++
+		s.launch(i, step)
 	}
-	return false
 }
 
-// step applies step (1-based) and reports whether it succeeded.
-func (r *runner) step(step int) bool {
-	ch := r.g.Steps[step-1]
-	total := len(r.g.Steps)
+// launch runs a step. With one worker it runs in the scheduler goroutine (no goroutine, no recover: a
+// panic goes up as it always did); with more, in a goroutine of its own that recovers a panic.
+func (s *schedule) launch(i, step int) {
+	if s.r.workers == 1 {
+		s.results <- s.r.exec(i, step)
+		return
+	}
+	go func() { s.results <- s.r.execRecover(i, step) }()
+}
+
+// collect takes the outcome of one finished step and reports it.
+func (s *schedule) collect() {
+	d := <-s.results
+	s.running--
+	switch {
+	case d.panicked:
+		s.panics = append(s.panics, d)
+		s.stopped = true
+	case d.err != nil:
+		s.r.report(d)
+		s.stopped = true
+	default:
+		s.r.report(d)
+		s.release(d.node)
+	}
+}
+
+// repanic raises the panic of the failed worker with the lowest step number in this goroutine, so that
+// the command reports it as an internal error (exit code 1) instead of the process dying (exit code 2).
+func (s *schedule) repanic() {
+	if len(s.panics) == 0 {
+		return
+	}
+	first := slices.MinFunc(s.panics, func(a, b stepDone) int { return a.step - b.step })
+	panic(fmt.Sprintf("executor: step %d panicked: %v", first.step, first.pv))
+}
+
+// exec applies step (1-based) of node i and times it. It touches neither res nor out.
+func (r *runner) exec(i, step int) stepDone {
 	start := r.now()
-	err := r.b.ApplyChange(r.stepCtx, ch)
-	took := FormatDuration(r.now().Sub(start))
-	if err != nil {
-		_, _ = fmt.Fprintf(r.out, "  [%d/%d] failed in %s: %s - %s\n", step, total, took, ch.TableName(), ch.Describe())
-		r.res.Failures = append(r.res.Failures, Failure{Step: step, Change: ch, Err: err})
-		return false
+	err := r.b.ApplyChange(r.stepCtx, r.g.Steps[step-1])
+	return stepDone{node: i, step: step, took: FormatDuration(r.now().Sub(start)), err: err}
+}
+
+// execRecover is exec for a worker goroutine: a panic becomes a panicked outcome.
+func (r *runner) execRecover(i, step int) (d stepDone) {
+	defer func() {
+		if v := recover(); v != nil {
+			d = stepDone{node: i, step: step, panicked: true, pv: v}
+		}
+	}()
+	return r.exec(i, step)
+}
+
+// report prints the line of a finished step and records it in the result.
+func (r *runner) report(d stepDone) {
+	ch := r.g.Steps[d.step-1]
+	total := len(r.g.Steps)
+	if d.err != nil {
+		_, _ = fmt.Fprintf(r.out, "  [%d/%d] failed in %s: %s - %s\n", d.step, total, d.took, ch.TableName(), ch.Describe())
+		r.res.Failures = append(r.res.Failures, Failure{Step: d.step, Change: ch, Err: d.err})
+		return
 	}
 	r.res.Applied++
-	r.res.AppliedSteps = append(r.res.AppliedSteps, step)
-	_, _ = fmt.Fprintf(r.out, "  [%d/%d] applied in %s: %s - %s\n", step, total, took, ch.TableName(), ch.Describe())
-	return true
+	r.res.AppliedSteps = append(r.res.AppliedSteps, d.step)
+	_, _ = fmt.Fprintf(r.out, "  [%d/%d] applied in %s: %s - %s\n", d.step, total, d.took, ch.TableName(), ch.Describe())
 }
 
 // popMin removes and returns the smallest element of the non-empty set.

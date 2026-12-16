@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/ninilich/ucat/internal/backend"
+	"github.com/ninilich/ucat/internal/change"
 )
 
 // runWithContext runs the root command like Execute does, with ctx as the context of the command, and
@@ -150,6 +151,38 @@ func TestInterrupt_Apply_JSON(t *testing.T) {
 	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 1/3; 2 steps not applied\n"), "stderr=%q", stderr)
 }
 
+// Ctrl+C while two steps run (four independent steps, two workers): both running steps are finished, the other
+// two never start, the result says "interrupted" with no failure, code 130 and the text for several workers.
+func TestInterrupt_Apply_JSON_Parallel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b, mock := fourTablesProject(t, "", "")
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	mock.SetApplyHook(func(context.Context, change.Change) error {
+		entered <- struct{}{}
+		<-release
+		return nil
+	})
+	go func() { // both steps are inside the backend: the cancel comes now, then the steps may end
+		<-entered
+		<-entered
+		cancel()
+		close(release)
+	}()
+
+	stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove, flagJSON, argParallelism, "2")
+
+	assert.Equal(t, 130, code)
+	assert.Equal(t, 2, b.applyCalls, "no step starts after the cancel")
+	r := assertApplyJSONInvariants(t, stdout)
+	assert.Equal(t, 4, r.Total)
+	assert.Equal(t, 2, r.Applied)
+	assert.Equal(t, 2, r.Skipped)
+	assert.Equal(t, "interrupted", r.Aborted)
+	assert.Empty(t, r.Failures)
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted; 2 of 4 steps applied, 2 steps not applied\n"), "stderr=%q", stderr)
+}
+
 // The JSON result of an interrupt before the first step: the same shape, everything skipped.
 func TestInterrupt_Apply_JSON_BeforeFirstStep(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -244,15 +277,19 @@ func TestExitCode_Interrupt(t *testing.T) {
 func TestInterruptedText(t *testing.T) {
 	for _, tc := range []struct {
 		applied, total int
+		parallel       bool
 		want           string
 	}{
-		{0, 1, "interrupted before the first step; 1 step not applied"},
-		{0, 12, "interrupted before the first step; 12 steps not applied"},
-		{3, 12, "interrupted after step 3/12; 9 steps not applied"},
-		{11, 12, "interrupted after step 11/12; 1 step not applied"},
+		{0, 1, false, "interrupted before the first step; 1 step not applied"},
+		{0, 12, false, "interrupted before the first step; 12 steps not applied"},
+		{3, 12, false, "interrupted after step 3/12; 9 steps not applied"},
+		{11, 12, false, "interrupted after step 11/12; 1 step not applied"},
+		{0, 12, true, "interrupted before the first step; 12 steps not applied"},
+		{3, 12, true, "interrupted; 3 of 12 steps applied, 9 steps not applied"},
+		{11, 12, true, "interrupted; 11 of 12 steps applied, 1 step not applied"},
 	} {
 		res := executorResult(tc.applied, tc.total)
-		assert.Equal(t, tc.want, interruptedText(res))
+		assert.Equal(t, tc.want, interruptedText(res, tc.parallel))
 	}
 }
 

@@ -224,3 +224,51 @@ func hasDestructiveStep(plan []change.Change) bool {
 	}
 	return false
 }
+
+// With several workers the clock is read as often as with one: begin, two reads per started step, one at
+// the end; nothing before a declined prompt or a cancel before the start.
+func TestExecute_Timing_ParallelClockCalls(t *testing.T) {
+	run := func(t *testing.T, plan []change.Change, in string, ctx context.Context, setup func(*gate)) (*syncCountingClock, *gate) {
+		t.Helper()
+		clock := &syncCountingClock{}
+		g := newGate(t, plan)
+		g.openAll()
+		if setup != nil {
+			setup(g)
+		}
+		_, _ = executor.Execute(ctx, plan, g.b, executor.ExecOpts{AutoApprove: in == "", Now: clock.Now, Parallelism: 3}, strings.NewReader(in), io.Discard)
+		return clock, g
+	}
+	t.Run("success", func(t *testing.T) {
+		clock, _ := run(t, indepPlan(4), "", context.Background(), nil)
+		assert.EqualValues(t, 2*4+2, clock.calls.Load())
+	})
+	t.Run("success with a barrier", func(t *testing.T) {
+		clock, _ := run(t, barrierPlan(), "", context.Background(), nil)
+		assert.EqualValues(t, 2*5+2, clock.calls.Load(), "the barrier reads no clock")
+	})
+	t.Run("failure of the only running step", func(t *testing.T) {
+		// 3 workers, 3 independent steps all started at once: S = 3 whatever fails
+		plan := indepPlan(3)
+		clock, _ := run(t, plan, "", context.Background(), func(g *gate) { g.failing(plan[1], errors.New("boom")) })
+		assert.EqualValues(t, 2*3+2, clock.calls.Load())
+	})
+	t.Run("failure before the next step of the table starts", func(t *testing.T) {
+		plan := []change.Change{addColOn(tablePathFixture(), "x"), addColOn(tablePathFixture(), "y")} // a chain: S = 1
+		clock, g := run(t, plan, "", context.Background(), func(g *gate) { g.failing(plan[0], errors.New("boom")) })
+		assert.EqualValues(t, 2*1+2, clock.calls.Load())
+		assert.Len(t, g.b.RecordedCalls(), 1)
+	})
+	t.Run("canceled before the start", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		clock, g := run(t, indepPlan(3), "", ctx, nil)
+		assert.Zero(t, clock.calls.Load())
+		assert.Empty(t, g.b.RecordedCalls())
+	})
+	t.Run("declined", func(t *testing.T) {
+		clock, g := run(t, barrierPlan(), "no\n", context.Background(), nil)
+		assert.Zero(t, clock.calls.Load())
+		assert.Empty(t, g.b.RecordedCalls())
+	})
+}

@@ -44,12 +44,24 @@ func Resolve(
 	schemas := resolveSchemas(mergeCatalogs(catalogs, target))
 
 	return ResolvedConfig{
-		WorkspaceHost: firstNonEmpty(target.Workspace.Host, project.Workspace.Host),
-		WarehouseID:   warehouseID,
-		Schemas:       schemas,
-		Tables:        resolveTables(tables, schemas),
-		NoTarget:      !opts.HasTarget,
+		WorkspaceHost:    firstNonEmpty(target.Workspace.Host, project.Workspace.Host),
+		WarehouseID:      warehouseID,
+		Schemas:          schemas,
+		Tables:           resolveTables(tables, schemas),
+		ApplyParallelism: resolveParallelism(target, project),
+		NoTarget:         !opts.HasTarget,
 	}
+}
+
+// resolveParallelism is the target's apply_parallelism, else the project's, else 1.
+func resolveParallelism(target TargetConfig, project ProjectConfig) int {
+	switch {
+	case target.ApplyParallelism != nil:
+		return *target.ApplyParallelism
+	case project.ApplyParallelism != nil:
+		return *project.ApplyParallelism
+	}
+	return 1
 }
 
 // EnvOverrideWarnings reports the environment variables that a project file overrides: a value from
