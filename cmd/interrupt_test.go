@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/change"
@@ -181,6 +184,91 @@ func TestInterrupt_Apply_JSON_Parallel(t *testing.T) {
 	assert.Equal(t, "interrupted", r.Aborted)
 	assert.Empty(t, r.Failures)
 	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted; 2 of 4 steps applied, 2 steps not applied\n"), "stderr=%q", stderr)
+}
+
+// signalWriter is a stderr that closes seen when a write contains want.
+type signalWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	want string
+	seen chan struct{}
+	once sync.Once
+}
+
+func (w *signalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	if strings.Contains(string(p), w.want) {
+		w.once.Do(func() { close(w.seen) })
+	}
+	return len(p), nil
+}
+
+// Ctrl+C while two steps run (four steps, two workers) and one of them fails: step a ends after the cancel and
+// its line is printed, then b fails. Both "aborted" and "failures" are in the JSON, the code is 1 (not 130) and
+// the text is "apply failed: ... (interrupted)". The order is fixed: b fails only after the line of a is out, so
+// the scheduler has seen the cancel (it looks at it when a worker is free) before it sees the failure.
+func TestInterrupt_Apply_JSON_Parallel_WithFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b, mock := fourTablesProject(t, "", "")
+	entered, releaseA, releaseB := make(chan struct{}, 2), make(chan struct{}), make(chan struct{})
+	wait := func(c chan struct{}) error {
+		select {
+		case <-c:
+			return nil
+		case <-time.After(10 * time.Second):
+			return errors.New("test hang")
+		}
+	}
+	mock.SetApplyHook(func(_ context.Context, ch change.Change) error {
+		entered <- struct{}{}
+		if strings.HasSuffix(ch.TableName(), ".`b`") {
+			if err := wait(releaseB); err != nil {
+				return err
+			}
+			return errors.New("boom b")
+		}
+		return wait(releaseA)
+	})
+	var outBuf bytes.Buffer
+	errW := &signalWriter{want: "[1/4] applied in", seen: make(chan struct{})}
+	go func() {
+		<-entered
+		<-entered
+		cancel()
+		close(releaseA)
+		select {
+		case <-errW.seen:
+		case <-time.After(10 * time.Second):
+		}
+		close(releaseB)
+	}()
+	root := newTestRoot()
+	root.SetOut(&outBuf)
+	root.SetErr(errW)
+	root.SetArgs([]string{cmdApply, "-t", litDev, flagAutoApprove, flagJSON, argParallelism, "2"})
+
+	code := runContext(ctx, root, errW)
+
+	assert.Equal(t, 1, code, "a failed step wins over the interrupt")
+	assert.Equal(t, 2, b.applyCalls, "no step starts after the cancel")
+	r := assertApplyJSONInvariants(t, outBuf.String())
+	assert.Equal(t, 4, r.Total)
+	assert.Equal(t, 1, r.Applied)
+	assert.Equal(t, 2, r.Skipped)
+	assert.Equal(t, "interrupted", r.Aborted)
+	assert.Equal(t, []int{1}, r.AppliedSteps)
+	require.Len(t, r.Failures, 1)
+	assert.Equal(t, 2, r.Failures[0].Step)
+	assert.Equal(t, "b", r.Failures[0].Table)
+	assert.Contains(t, r.Failures[0].Error, "boom b")
+	errW.mu.Lock()
+	stderr := errW.buf.String()
+	errW.mu.Unlock()
+	assert.Contains(t, stderr, "apply failed: 1 of 4 changes applied, 1 failed, 2 not started (interrupted)\n")
+	assert.Contains(t, stderr, "boom b")
 }
 
 // The JSON result of an interrupt before the first step: the same shape, everything skipped.

@@ -180,7 +180,7 @@ git diff --name-only --relative --diff-filter=d origin/main... | ucat apply -t d
 `apply_parallelism: 4` in `ucat.yml` or in a target file, or `ucat apply --parallelism 4` for one run, lets `apply` run up
 to 4 changes at the same time. The flag wins over the target, the target over `ucat.yml`; the default is 1. A prod target
 can ask for more than dev when its warehouse is bigger. This is a way to try, not a promise of speed: how much it helps
-depends on the warehouse, and the numbers of ucat itself are not measured yet.
+depends on the warehouse; see the example below.
 
 - **What runs together.** Changes of different tables. The changes of one table keep their order, and a drop
   (`DROP COLUMN`, `DROP TABLE`) starts only after every change that is not a drop is done (drops of different tables can run together).
@@ -198,10 +198,22 @@ depends on the warehouse, and the numbers of ucat itself are not measured yet.
 - **A failure.** After the first failed change no new change starts, the running ones are finished, and every failed change
   is in the output and in `failures` of `--json`. Run `apply` again to continue.
 - **Ctrl+C.** ucat waits for the running statements (each up to 30 minutes) and starts no new one. A second signal ends
-  the process at once and can leave up to N statements running on the warehouse; run `ucat plan` afterwards.
+  the process at once, without the `interrupted` line. Statements already sent to Databricks still finish there (up to N of
+  them); run `ucat plan` afterwards to see what is left.
 - **Output.** Step lines come in the order the steps finish, `[i/N]` is the number of the step in the plan. For a script,
   read `apply --json`. `Apply complete in` is the wall-clock time.
 - **Versions.** `apply_parallelism` needs ucat 1.3.0 or newer; older versions reject the key.
 
-Running several `ucat` processes with different selectors, as above, still works; measurements of the threads of one
-process will be added here.
+**An example, for one configuration only.** A small schema of 40 tables, 3 DDL statements per table (120 steps),
+on a shared serverless 2X-Small warehouse; each value is the time of one `apply` (two runs, rounded):
+
+| `apply_parallelism` | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Time of `apply` | 88 s | 44 s | 22 s | 12 s | 9 s | 9 s |
+
+The time fell almost in proportion up to about 8, then stayed near 9 to 10 seconds. At 32 the median time of a step grew
+from 0.7 s to 1.9 s: the extra workers waited in the warehouse queue. No statement failed in these runs. This is not a
+promise: another warehouse, size, load or kind of change gives other numbers. Measure on your own warehouse, with your
+own tables, and raise the value only while the time falls.
+
+Running several `ucat` processes with different selectors, as above, still works.
