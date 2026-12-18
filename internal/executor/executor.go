@@ -102,7 +102,9 @@ type Result struct {
 	Elapsed time.Duration
 }
 
-// Execute applies plan as the graph planner.BuildGraph builds for it; see ExecuteGraph.
+// Execute applies plan as the graph planner.BuildGraph builds for it; see ExecuteGraph. It is a
+// convenience wrapper used by tests: production code (cmd apply) calls ExecuteGraph with a graph it builds
+// itself with planner.BuildGraph, so the graph and the executor are not hidden behind this call.
 func Execute(ctx context.Context, plan []change.Change, b backend.UCBackend, opts ExecOpts, in io.Reader, out io.Writer) (Result, error) {
 	return ExecuteGraph(ctx, planner.BuildGraph(plan), b, opts, in, out)
 }

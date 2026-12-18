@@ -197,8 +197,10 @@ depends on the warehouse; see the example below.
   After a failure run `ucat plan` to see the state.
 - **A failure.** After the first failed change no new change starts, the running ones are finished, and every failed change
   is in the output and in `failures` of `--json`. Run `apply` again to continue.
-- **Ctrl+C.** ucat waits for the running statements (each up to 30 minutes) and starts no new one. A second signal ends
-  the process at once, without the `interrupted` line. Statements already sent to Databricks still finish there (up to N of
+- **Ctrl+C.** ucat waits for the running statements (each up to 30 minutes) and starts no new one, then prints
+  `interrupted; i of N steps applied, k steps not applied` (this text and the multi-line failure text appear whenever
+  more than one step can run at once: N above 1, from the flag or from `apply_parallelism`, and a plan of two or more
+  steps). A second signal ends the process at once, without the `interrupted` line. Statements already sent to Databricks still finish there (up to N of
   them); run `ucat plan` afterwards to see what is left.
 - **Output.** Step lines come in the order the steps finish, `[i/N]` is the number of the step in the plan. For a script,
   read `apply --json`. `Apply complete in` is the wall-clock time.

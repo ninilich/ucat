@@ -17,17 +17,17 @@ func IsTerminal(in io.Reader) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// IsInteractive reports whether in is a terminal a person types into: a character device that is not the
-// null device. CI often gives a command /dev/null as stdin, which IsTerminal also accepts.
-func IsInteractive(in io.Reader) bool {
-	if !IsTerminal(in) {
+// IsInteractive reports whether in is a terminal a person types into. CI often gives a command
+// /dev/null (or NUL on Windows) as stdin, which IsTerminal may also accept. The check is platform
+// specific, see consoleOrTTY.
+func IsInteractive(in io.Reader) bool { return IsInteractiveWith(in, consoleOrTTY) }
+
+// IsInteractiveWith is IsInteractive with the platform check replaced by check, which gets the stdin
+// file (never nil); a reader that is not an *os.File is never interactive.
+func IsInteractiveWith(in io.Reader, check func(*os.File) bool) bool {
+	f, ok := in.(*os.File)
+	if !ok || f == nil {
 		return false
 	}
-	f := in.(*os.File) // IsTerminal is true only for *os.File
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	null, err := os.Stat(os.DevNull)
-	return err != nil || !os.SameFile(fi, null)
+	return check(f)
 }

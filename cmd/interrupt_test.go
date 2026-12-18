@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ninilich/ucat/internal/backend"
+	"github.com/ninilich/ucat/internal/backend/backendtest"
 	"github.com/ninilich/ucat/internal/change"
 )
 
@@ -404,4 +405,74 @@ func TestRun_ContextNotCanceled(t *testing.T) {
 
 	assert.Equal(t, 0, run(root, &bytes.Buffer{}))
 	assert.NoError(t, seen)
+}
+
+// The text of an interrupt or a failure follows the workers that could run at once, not the flag: apply_parallelism
+// in ucat.yml gives the several-at-a-time wording, --parallelism 1 takes it away, and --parallelism 4 on a plan of
+// one step does not give it (one worker).
+func TestApply_WorkersDecideTheWording(t *testing.T) {
+	const ymlPar = "project: testproj\ntables_dir: tables\napply_parallelism: 2\n"
+	t.Run("interrupt, apply_parallelism 2 from ucat.yml", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		b, mock := fourTablesProject(t, ymlPar, "")
+		entered, release := make(chan struct{}, 2), make(chan struct{})
+		mock.SetApplyHook(func(context.Context, change.Change) error {
+			entered <- struct{}{}
+			<-release
+			return nil
+		})
+		go func() {
+			<-entered
+			<-entered
+			cancel()
+			close(release)
+		}()
+		_, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
+		assert.Equal(t, 130, code)
+		assert.Equal(t, 2, b.applyCalls)
+		assert.True(t, strings.HasSuffix(stderr, "Error: interrupted; 2 of 4 steps applied, 2 steps not applied\n"), "stderr=%q", stderr)
+	})
+	t.Run("interrupt, --parallelism 1 beats apply_parallelism 2", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		b, _ := fourTablesProject(t, ymlPar, "")
+		b.afterApply = func(n int) {
+			if n == 2 {
+				cancel()
+			}
+		}
+		_, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove, argParallelism, "1")
+		assert.Equal(t, 130, code)
+		assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 2/4; 2 steps not applied\n"), "stderr=%q", stderr)
+	})
+	failA := func(mock *backendtest.MockUCBackend) {
+		mock.SetApplyHook(func(_ context.Context, ch change.Change) error {
+			if strings.HasSuffix(ch.TableName(), ".`a`") {
+				return errors.New("boom a")
+			}
+			return nil
+		})
+	}
+	t.Run("failure, apply_parallelism 2 gives the counters", func(t *testing.T) {
+		_, mock := fourTablesProject(t, ymlPar, "")
+		failA(mock)
+		_, stderr, err := executeCmdSplit(cmdApply, "-t", litDev, flagAutoApprove)
+		require.Error(t, err)
+		assert.Regexp(t, `apply failed: \d of 4 changes applied, 1 failed(, \d not started)?\n  \[1/4\] `, stderr)
+		assert.NotContains(t, stderr, "apply failed after")
+	})
+	t.Run("failure, one step and --parallelism 4: one worker, the one-line text", func(t *testing.T) {
+		newProject(t, projectOpts{Files: map[string]string{"tables/silver/a.yml": tableYAMLOf("a", litSilver)}})
+		mock := &backendtest.MockUCBackend{}
+		mock.SetFixture(jsonSilverRef, []*backend.LiveTable{backendtest.Live(litDev, litSilver, "a")})
+		useSpy(t, newSpy(mock))
+		failA(mock)
+		_, stderr, err := executeCmdSplit(cmdApply, "-t", litDev, flagAutoApprove, argParallelism, "4")
+		require.Error(t, err)
+		assert.Contains(t, stderr, "apply failed after 0/1 changes: ")
+		assert.Contains(t, stderr, "boom a")
+		assert.NotContains(t, stderr, "changes applied, 1 failed")
+		assert.NotContains(t, stderr, "Running up to")
+	})
 }

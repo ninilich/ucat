@@ -94,8 +94,9 @@ paths relative to it: `git diff --name-only --relative --diff-filter=d origin/ma
   the whole project is compared, as without the flag, with one warning:
   `<file> is in the file list: comparing the whole project` (it names the first such file).
 - A `*.yml` or `*.yaml` file inside `tables_dir` that defines no table (a typo, a deleted or renamed file, a `.yaml`
-  extension): a warning `<path> is in the file list but defines no table` (with `(only *.yml files are read)` for
-  `.yaml` and upper-case `.YML`), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
+  extension, a space or tab at the end of the line): a warning `<path> is in the file list but defines no table` (with
+  `(only *.yml files are read)` for `.yaml`, upper-case `.YML` and a name with trailing whitespace; the line is kept
+  as written, not trimmed into a selection), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
   are ignored silently, and so are files outside the project (docs, CI files).
 - A non-empty list in which no path is a file of the project (`ucat.yml`, `catalogs/`, `targets/`, `tables_dir`) gives a
   warning with a hint about paths relative to the project root and `git diff --relative`.
@@ -150,7 +151,7 @@ runs in parallel is limited by the order of the plan:
   only the changes of different tables run at the same time;
 - a destructive change (`DROP COLUMN`, `DROP TABLE`) starts only after every change of the plan that is not a drop is done (drops of different tables can run together).
 
-With more than one change at a time ucat prints `Running up to N steps at a time; ...` first, and each step line is
+With more than one change at a time (N above 1 and a plan of two or more steps) ucat prints `Running up to N steps at a time; ...` first, and each step line is
 printed when its step finishes, so the lines may not follow the plan; `[i/N]` is still the number of the step in the plan
 (the same number as `step` in `plan --json`). `Apply complete in ...` is the real (wall-clock) time. After the first
 failed change no new change starts; the changes that are running are finished, and every failed change is reported: one
@@ -159,8 +160,8 @@ line each in the error (`apply failed: 3 of 6 changes applied, 2 failed, 1 not s
 versions reject the key. A bigger N does not mean a faster run, see [CI/CD](ci-cd.md#large-projects).
 
 **Ctrl+C or SIGTERM:** the running steps are finished (a statement is not cut in the middle), no new step starts, ucat
-prints `interrupted after step i/N; k steps not applied` (with `--parallelism`: `interrupted; i of N steps applied, k
-steps not applied`) and exits with 130; if a running step failed, the exit code is 1. With `--parallelism` ucat waits for
+prints `interrupted after step i/N; k steps not applied` (when more than one step can run at once, by `--parallelism` or `apply_parallelism`
+and a plan of two or more steps: `interrupted; i of N steps applied, k steps not applied`) and exits with 130; if a running step failed, the exit code is 1. When several steps run at once ucat waits for
 all running statements, and each can take up to 30 minutes. A second signal ends the process at once and can leave up to N
 statements running on the warehouse: run `ucat plan` to see what is done. Run `apply` again to continue: the state is read
 live.

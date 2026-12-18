@@ -90,9 +90,10 @@ func TablesDirInsideProject(tablesDir string) bool {
 	return true
 }
 
-// IsYAMLLike reports whether name has a .yml or .yaml extension in any letter case.
+// IsYAMLLike reports whether name has a .yml or .yaml extension in any letter case. Trailing spaces and
+// tabs are ignored here (a list line "a/b.yml " is a typo of a YAML file), but ReadsYAML still says no.
 func IsYAMLLike(name string) bool {
-	ext := strings.ToLower(path.Ext(name))
+	ext := strings.ToLower(path.Ext(strings.TrimRight(name, " \t")))
 	return ext == ".yml" || ext == ".yaml"
 }
 
@@ -122,14 +123,18 @@ func NormalizeListPath(root, line string) (rel string, ok bool) {
 }
 
 // relToRoot returns abs relative to root and whether it is inside root; it retries with symlinks
-// resolved (macOS /var against /private/var).
+// resolved (macOS /var against /private/var). abs may name a file that does not exist (a deleted file
+// in a git diff): the symlinks are then resolved on its longest existing parent directory.
 func relToRoot(root, abs string) (string, bool) {
 	if r, err := filepath.Rel(root, abs); err == nil && !outside(r) {
 		return r, true
 	}
-	realRoot, err1 := filepath.EvalSymlinks(root)
-	realAbs, err2 := filepath.EvalSymlinks(abs)
-	if err1 != nil || err2 != nil {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	realAbs, ok := evalExistingParent(abs)
+	if !ok {
 		return "", false
 	}
 	r, err := filepath.Rel(realRoot, realAbs)
@@ -137,6 +142,23 @@ func relToRoot(root, abs string) (string, bool) {
 		return "", false
 	}
 	return r, true
+}
+
+// evalExistingParent resolves the symlinks of the longest existing prefix of abs and appends the rest.
+func evalExistingParent(abs string) (string, bool) {
+	abs = filepath.Clean(abs)
+	rest := ""
+	for cur := abs; ; {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(resolved, rest), true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
 }
 
 // outside reports whether a relative path leaves its base.

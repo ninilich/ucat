@@ -113,6 +113,7 @@ func TestYAMLExtensions(t *testing.T) {
 	for name, want := range map[string]struct{ like, reads bool }{
 		pathAYml: {true, true}, "a.yaml": {true, false}, "a.YML": {true, false}, "a.Yaml": {true, false}, "a.YAML": {true, false},
 		"a.yml.bak": {false, false}, "a.txt": {false, false}, "README.md": {false, false}, "yml": {false, false}, ".yml": {true, true},
+		"a.yml ": {true, false}, "a.yml\t": {true, false}, "a.YAML ": {true, false}, "a.yml \t": {true, false}, "a.txt ": {false, false}, "a.yml x": {false, false},
 	} {
 		assert.Equal(t, want.like, config.IsYAMLLike(name), "IsYAMLLike %s", name)
 		assert.Equal(t, want.reads, config.ReadsYAML(name), "ReadsYAML %s", name)
@@ -177,4 +178,35 @@ func TestNormalizeListPath_Symlinks(t *testing.T) {
 	// an absolute path that is not under the root, even through links, is outside
 	_, ok = config.NormalizeListPath(realDir, filepath.Join(t.TempDir(), "missing.yml"))
 	assert.False(t, ok)
+}
+
+// A path to a file that does not exist (a deleted file in a git diff) still gets its relative form when the
+// root is reached through a symlink, under the real path or under the link; a missing path outside stays out.
+func TestNormalizeListPath_MissingThroughSymlink(t *testing.T) {
+	realDir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(realDir, litTables), 0o755))
+	const missing = "tables/gone/deep/x.yml"
+	for _, tc := range []struct{ name, root, abs, want string }{
+		{"root link, real path, missing file", link, filepath.Join(realDir, litTables, "gone.yml"), "tables/gone.yml"},
+		{"root link, real path, missing nested dir", link, filepath.Join(realDir, filepath.FromSlash(missing)), missing},
+		{"root real, link path, missing file", realDir, filepath.Join(link, litTables, "gone.yml"), "tables/gone.yml"},
+		{"root real, link path, missing nested dir", realDir, filepath.Join(link, filepath.FromSlash(missing)), missing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := config.NormalizeListPath(tc.root, tc.abs)
+			assert.True(t, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	outside := t.TempDir()
+	for _, root := range []string{realDir, link} {
+		_, ok := config.NormalizeListPath(root, filepath.Join(outside, "a", "b", "gone.yml"))
+		assert.False(t, ok, "missing nested path outside the root")
+		_, ok = config.NormalizeListPath(root, filepath.Join(realDir, "..", filepath.Base(outside), "gone.yml"))
+		assert.False(t, ok, "missing path that leaves the root through ..")
+	}
 }

@@ -26,7 +26,7 @@ drop column) asks for "yes" first; --auto-approve skips the question. Needs -t <
 Every step line shows how long the step took: "[3/12] applied in 1.6s: ...".
 --json prints the result on stdout (schema_version 1: total, applied, skipped, "aborted" when
 the run stopped before its end: declined, input_error or interrupted; interrupted can come with failures when
-several steps run at once, applied_steps: the numbers of the
+several steps run at once (parallelism above 1 and more than one step), applied_steps: the numbers of the
 applied steps, failures: the failed changes (always arrays), and scope: the tables the selection (--schema, --table or --files-from) picked,
 null for the whole project); the plan, the progress and the prompt go to stderr.
 
@@ -49,10 +49,10 @@ targets/ in the list compares the whole project; an empty list compares nothing 
 It cannot be combined with --schema or --table; "apply --files-from -" needs --auto-approve.
 
 Ctrl+C or SIGTERM: the steps that are running are finished (a statement is not cut in the middle; with
---parallelism all of them, each can take up to 30 minutes), no new step starts, the line "interrupted after
-step i/N; k steps not applied" ("interrupted; i of N steps applied, k steps not applied" with --parallelism)
+several at once all of them, each can take up to 30 minutes), no new step starts, the line "interrupted after
+step i/N; k steps not applied" ("interrupted; i of N steps applied, k steps not applied" when several steps can run at once)
 is printed and the exit code is 130 (1 if a step failed). A second signal ends the process at once and, with
---parallelism, can leave up to N statements running on the warehouse: check with ucat plan. Exit code 130 is also used when plan, apply's checks, validate -t or drop are interrupted.`,
+several at once, can leave up to N statements running on the warehouse: check with ucat plan. Exit code 130 is also used when plan, apply's checks, validate -t or drop are interrupted.`,
 		Example: `  ucat apply -t dev
   ucat apply -t prod --auto-approve
   ucat apply -t prod --schema silver --table gold.customers

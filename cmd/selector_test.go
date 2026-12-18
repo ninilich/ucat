@@ -462,7 +462,7 @@ func listScope(tables []string, unmatched ...string) string {
 	}
 	um := make([]string, 0, len(unmatched))
 	for _, u := range unmatched {
-		um = append(um, quoted(u))
+		um = append(um, quoted(strings.ReplaceAll(u, "\t", `\t`)))
 	}
 	return `{"tables":` + tj + `,"unmatched":[` + strings.Join(um, ",") + `]}`
 }
@@ -536,6 +536,10 @@ func TestFilesFrom_Selection(t *testing.T) {
 			warns: []string{fmt.Sprintf(ffNoTableWarn, "tables/silver/a.yaml") + ffOnlyYML, fmt.Sprintf(ffNoTableWarn, "tables/gold/typo.yml"),
 				fmt.Sprintf(ffNoTableWarn, "tables/gold/B.YML") + ffOnlyYML},
 			tables: []string{}, unmatch: []string{"tables/silver/a.yaml", "tables/gold/typo.yml", "tables/gold/B.YML"}},
+		{name: "trailing space after an existing table file: not that table, extension hint", list: pathSilverOrders + " \n", summary: ffNoTables,
+			warns: []string{fmt.Sprintf(ffNoTableWarn, pathSilverOrders+" ") + ffOnlyYML}, tables: []string{}, unmatch: []string{pathSilverOrders + " "}},
+		{name: "trailing tab after a missing file, next to a table", list: "tables/silver/new.yml\t\n" + pathSilverOrders + "\n", summary: ffOneOfFour,
+			warns: []string{fmt.Sprintf(ffNoTableWarn, "tables/silver/new.yml\t") + ffOnlyYML}, tables: []string{tblSilverOrd}, unmatch: []string{"tables/silver/new.yml\t"}, listed: silverOnly, changes: 1},
 		{name: "the file of an existing table in another letter case is not that table", list: "tables/silver/Orders.yml\n", summary: ffNoTables,
 			warns: []string{fmt.Sprintf(ffNoTableWarn, "tables/silver/Orders.yml")}, tables: []string{}, unmatch: []string{"tables/silver/Orders.yml"}},
 

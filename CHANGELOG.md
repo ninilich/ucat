@@ -15,7 +15,7 @@ several changes at once.
   else `apply_parallelism` in `targets/<t>.yml`, else in `ucat.yml`, else 1 (one at a time, as before). The changes of
   one table keep their order, and drops start after all changes that are not drops. After the first failed change no new change
   starts, the running ones finish, and every failed change is reported (`failures` in `--json`, one line each in the
-  error, a multi-line text instead of the one-line text of a sequential run). Step lines appear when a step finishes. Ctrl+C waits for all running statements. The value must be a whole
+  error, a multi-line text instead of the one-line text of a sequential run; this and the text `interrupted; i of N steps applied, k steps not applied` appear whenever more than one step can run at once, that is N above 1 from the flag or from `apply_parallelism` and a plan of two or more steps). Step lines appear when a step finishes. Ctrl+C waits for all running statements. The value must be a whole
   number of 1 or more. See [Commands](docs/commands.md#apply) and [CI/CD](docs/ci-cd.md#large-projects).
 - **`--files-from` for `plan` and `apply`.** `ucat plan -t dev --files-from changed.txt` compares only the tables whose
   files are listed (one path per line, relative to the project root; `-` reads stdin), for example the files of a pull

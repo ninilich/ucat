@@ -44,3 +44,29 @@ func TestIsInteractive_NotATerminal(t *testing.T) {
 	assert.False(t, term.IsTerminal(pr))
 	assert.False(t, term.IsTerminal(nil))
 }
+
+// IsInteractiveWith gives the answer of check, but only for a non-nil *os.File: any other reader is never
+// interactive and check is not even called.
+func TestIsInteractiveWith(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	calls := 0
+	answer := func(want bool) func(*os.File) bool {
+		return func(got *os.File) bool {
+			calls++
+			assert.Same(t, f, got, "check gets the stdin file")
+			return want
+		}
+	}
+	assert.True(t, term.IsInteractiveWith(f, answer(true)))
+	assert.Equal(t, 1, calls)
+	assert.False(t, term.IsInteractiveWith(f, answer(false)))
+	assert.Equal(t, 2, calls)
+
+	never := func(*os.File) bool { t.Error("check must not be called"); return true }
+	assert.False(t, term.IsInteractiveWith(strings.NewReader("x"), never), "not a file")
+	assert.False(t, term.IsInteractiveWith(nil, never), "nil reader")
+	assert.False(t, term.IsInteractiveWith((*os.File)(nil), never), "nil file")
+}
