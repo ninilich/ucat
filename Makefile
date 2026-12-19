@@ -37,8 +37,10 @@ else
 	@echo "The scripts create and DROP tables mt_* in a Unity Catalog sandbox from your local target file;"
 	@echo "the project itself is only read."
 	@echo "Run:     make test-live CONFIRM=yes"
-	@echo "Options: ONLY=stage1_create (one script), KEEP=1 (do not drop the created tables)."
-	@echo "Separately (not in the default list): ONLY=stages_scale SCALE_N=64 SCALE_P=\"1 2\" - load test, shared warehouse."
+	@echo "Default: the full regression + v130 scenarios + cleanup; the verdict is in out/<time>/VERDICT.txt."
+	@echo "Options: ONLY=regress|v130|measure|all (group) or ONLY=<script name> (one script, e.g. stages_wave2_4),"
+	@echo "         KEEP=1 (do not drop the created tables), SWEEP=0 (read-only final check)."
+	@echo "Separately (not in the default list): ONLY=measure (stages_scale, ...) SCALE_N=64 SCALE_P=\"1 2\" - load test, shared warehouse."
 endif
 
 lint:
