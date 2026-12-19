@@ -3,6 +3,7 @@ package uc
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -80,12 +81,19 @@ func mapTableInfo(ti catalog.TableInfo) *backend.LiveTable {
 	return t
 }
 
-// partitionColumns returns the names of the partition columns ordered by PartitionIndex (equal
-// indexes keep the response order), or nil.
+// partitionColumns returns the names of the partition columns ordered by PartitionIndex (stable:
+// equal indexes keep the response order), or nil.
+//
+// The API returns partition_index 0-based and only for partition columns. The SDK field
+// catalog.ColumnInfo.PartitionIndex is a plain int, so absent and 0 look the same by value. But the
+// SDK decoder (marshal.Unmarshal) adds every JSON key that is present in the response, zero values
+// included, to ForceSendFields, so presence is read from there. If the SDK ever changes
+// PartitionIndex to a pointer or stops filling ForceSendFields, switch to the new way (a guard
+// test pins the current behavior).
 func partitionColumns(cols []catalog.ColumnInfo) []string {
 	var part []catalog.ColumnInfo
 	for _, c := range cols {
-		if c.PartitionIndex > 0 {
+		if slices.Contains(c.ForceSendFields, "PartitionIndex") {
 			part = append(part, c)
 		}
 	}

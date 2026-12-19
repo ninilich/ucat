@@ -35,6 +35,9 @@ several changes at once.
 - **`failed` in `apply --json` is replaced by `failures`.** The `failed` field is gone: read `failures[0]` instead (an
   empty list where `failed` was `null`), or the exit code. This is the one deliberate exception to "fields are only
   added" inside `schema_version` 1, which stays 1. Check scripts that read `failed`.
+- **Partitioned tables are read correctly.** `plan` no longer prints the false warning `partitioning cannot be changed
+  after creation; ignoring` for a table that is partitioned in Unity Catalog, and `pull` writes the `partitioning`
+  block of such a table (before, the partition columns were lost: a single one, or the first of several).
 
 ### Good to know
 
