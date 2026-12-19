@@ -1,7 +1,9 @@
 package cmd
 
-// End-to-end contract of the apply confirmation prompt input: long answers, binary answers,
-// read errors, accepted spellings of "yes", and isolation between consecutive apply calls.
+// Wiring of the apply confirmation prompt input (exit code, streams, --json result): one decline, one read
+// error, one accepted spelling, the cases where the prompt is not read, --files-from, and isolation between
+// consecutive apply calls. Which answers are accepted and how they are echoed is the table in
+// internal/executor/executor_prompt_test.go.
 
 import (
 	"encoding/json"
@@ -58,10 +60,10 @@ func TestApplyPrompt_ReadError_NotACancelAndPrintedOnce(t *testing.T) {
 }
 
 func TestApplyPrompt_LongAnswer_DeclinedWithTruncatedEcho(t *testing.T) {
-	sizes := map[string]int{"64KiB": confirmLimit, "64KiB+1": confirmLimit + 1, "1MiB": 1 << 20}
+	sizes := map[string]int{"64KiB+1": confirmLimit + 1}
 	for _, jsonMode := range []bool{false, true} {
 		for name, n := range sizes {
-			for _, nl := range []string{"\n", ""} {
+			for _, nl := range []string{"\n"} {
 				t.Run(fmt.Sprintf("json=%v/%s/nl=%q", jsonMode, name, nl), func(t *testing.T) {
 					m, stdout, stderr, err := runDestructiveApply(t, jsonMode, func(t *testing.T) {
 						useStdin(t, strings.Repeat("a", n)+nl)
@@ -86,58 +88,8 @@ func TestApplyPrompt_LongAnswer_DeclinedWithTruncatedEcho(t *testing.T) {
 	}
 }
 
-// "yes" followed by more spaces than the limit is not a full answer: declined, nothing applied.
-func TestApplyPrompt_YesPlusOverflowSpaces_Declined(t *testing.T) {
-	for _, nl := range []string{"", "\n"} {
-		t.Run(fmt.Sprintf("nl=%q", nl), func(t *testing.T) {
-			m, stdout, stderr, err := runDestructiveApply(t, false, func(t *testing.T) {
-				useStdin(t, "yes"+strings.Repeat(" ", confirmLimit+10)+nl)
-			})
-			require.Error(t, err)
-			assert.Equal(t, 1, codeOf(err))
-			assert.Empty(t, m.RecordedCalls())
-			assert.Contains(t, stdout+stderr, "apply cancelled by user (got \"yes ")
-			assert.Less(t, len(stdout)+len(stderr), 4096)
-		})
-	}
-}
-
-func TestApplyPrompt_BadUTF8AndSplitRune_DeclinedAndOutputValid(t *testing.T) {
-	inputs := map[string]string{
-		"invalid utf8":         "\xff\xfe\x00\x80" + strings.Repeat("\xc3", 200) + "\n",
-		"rune cut by limit":    strings.Repeat("a", confirmLimit-1) + "я" + "\n", // 2-byte rune straddles 64 KiB
-		"rune cut, no newline": strings.Repeat("a", confirmLimit-1) + "я" + strings.Repeat("я", 10),
-		"4-byte rune cut":      strings.Repeat("a", confirmLimit-2) + "😀" + "\n",
-		"invalid after limit":  strings.Repeat("a", confirmLimit) + "\xff\xff\n",
-	}
-	for _, jsonMode := range []bool{false, true} {
-		for name, in := range inputs {
-			t.Run(fmt.Sprintf("json=%v/%s", jsonMode, name), func(t *testing.T) {
-				m, stdout, stderr, err := runDestructiveApply(t, jsonMode, func(t *testing.T) { useStdin(t, in) })
-				require.Error(t, err)
-				assert.Equal(t, 1, codeOf(err))
-				assert.Empty(t, m.RecordedCalls())
-				assert.Contains(t, stdout+stderr, "apply cancelled by user (got ")
-				assert.Less(t, len(stdout)+len(stderr), 4096)
-				if jsonMode {
-					assert.True(t, json.Valid([]byte(stdout)), "stdout must be valid JSON: %q", stdout)
-					r := assertApplyJSONInvariants(t, stdout)
-					assert.Equal(t, 2, r.Skipped)
-					assert.Equal(t, "declined", r.Aborted)
-					assert.Empty(t, r.Failures)
-					assert.Empty(t, r.AppliedSteps)
-					assert.Contains(t, stdout, `"applied_steps":[],"failures":[],"scope":`)
-					assert.Contains(t, stderr, "apply cancelled by user")
-				}
-			})
-		}
-	}
-}
-
 func TestApplyPrompt_YesSpellings_Apply(t *testing.T) {
-	for name, in := range map[string]string{
-		"crlf": "yes\r\n", "no newline": "yes", "spaces": "  yes  \n", "spaces no newline": "  yes  ",
-	} {
+	for name, in := range map[string]string{"crlf": "yes\r\n"} {
 		for _, jsonMode := range []bool{false, true} {
 			t.Run(fmt.Sprintf("json=%v/%s", jsonMode, name), func(t *testing.T) {
 				m, _, stderr, err := runDestructiveApply(t, jsonMode, func(t *testing.T) { useStdin(t, in) })
@@ -146,21 +98,6 @@ func TestApplyPrompt_YesSpellings_Apply(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestApplyPrompt_YesIsCaseSensitive(t *testing.T) {
-	m, _, _, err := runDestructiveApply(t, false, func(t *testing.T) { useStdin(t, "YES\n") })
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `apply cancelled by user (got "YES")`)
-	assert.Empty(t, m.RecordedCalls())
-}
-
-func TestApplyPrompt_EmptyInput_NoInput(t *testing.T) {
-	m, stdout, stderr, err := runDestructiveApply(t, false, func(t *testing.T) { useStdin(t, "") })
-	require.Error(t, err)
-	assert.Equal(t, 1, codeOf(err))
-	assert.Equal(t, 1, strings.Count(stdout+stderr, "apply cancelled: no input"), "stdout=%q stderr=%q", stdout, stderr)
-	assert.Empty(t, m.RecordedCalls())
 }
 
 // With --auto-approve (destructive plan) or a non-destructive plan the prompt is never read.

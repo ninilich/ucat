@@ -1,6 +1,8 @@
 package cmd
 
-// pipeline_test.go covers: schema fetching must be parallel, not sequential.
+// pipeline_test.go covers: schema fetching is parallel (one wiring test; the limit, the order and the
+// failure of the fetch are in internal/live/parallel_test.go, a failing ListTables in command_output_test.go)
+// and the plan and warning order across schemas.
 
 import (
 	"context"
@@ -17,7 +19,6 @@ import (
 
 	"github.com/ninilich/ucat/internal/backend"
 	"github.com/ninilich/ucat/internal/backend/backendtest"
-	"github.com/ninilich/ucat/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -126,55 +127,6 @@ func TestPipeline_ParallelSchemaFetch(t *testing.T) {
 		assert.Equal(t, map[string]bool{litSilver: true, litGold: true, litBronze: true}, bb.fetched,
 			"all 3 schemas must be fetched")
 	})
-}
-
-// TestPipeline_ParallelSchemaFetch_BarrierFailsWhenSequential guards the barrier
-// itself: with a want that can never be reached, the call must fail via the timeout
-// path with a clear message rather than hang.
-func TestPipeline_ParallelSchemaFetch_BarrierFailsWhenSequential(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		setupMultiSchemaProject(t)
-
-		bb := &barrierBackend{want: 4, timeout: 100 * time.Millisecond, release: make(chan struct{})}
-		for _, s := range []string{litSilver, litGold, litBronze} {
-			bb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
-		}
-
-		useBackend(t, bb)
-
-		stdout, _, err := executeCmdSplit("plan", "-t", "dev")
-		require.Error(t, err)
-		assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
-		assert.Contains(t, err.Error(), "barrier timeout")
-	})
-}
-
-// TestPipeline_ParallelSchemaFetch_ThreeSchemasAllFetched verifies that parallel
-// fetching actually fetches all 3 schemas (correctness, not just timing).
-func TestPipeline_ParallelSchemaFetch_ThreeSchemasAllFetched(t *testing.T) {
-	setupMultiSchemaProject(t)
-
-	mock := &backendtest.MockUCBackend{}
-	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}, []*backend.LiveTable{
-		backendtest.LiveOf(config.Table{Name: litEvents, ResolvedCatalog: litDev, ResolvedSchema: litSilver,
-			Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
-	})
-	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litGold}, []*backend.LiveTable{
-		backendtest.LiveOf(config.Table{Name: "events", ResolvedCatalog: litDev, ResolvedSchema: "gold",
-			Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
-	})
-	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litBronze}, []*backend.LiveTable{
-		backendtest.LiveOf(config.Table{Name: "events", ResolvedCatalog: litDev, ResolvedSchema: litBronze,
-			Columns: []config.Column{{Name: "id", Type: typBIGINT}}}),
-	})
-
-	useBackend(t, mock)
-
-	out, err := executeCmd("plan", "-t", "dev")
-	require.NoError(t, err, "plan must succeed with 3 schemas")
-	// When all schemas match desired, 0 changes → "up-to-date" or empty plan
-	assert.NotContains(t, out, "error",
-		"plan output must not contain errors when all schemas match; got: %q", out)
 }
 
 // TestPipeline_SchemaWithoutFixture_PlansCreate: a schema the mock has no fixture for is listed as empty,

@@ -1,7 +1,9 @@
 package cmd
 
 // end to end over several schemas: all errors in one output, deterministic order,
-// a healthy schema is not applied, validate -t vs local validate, table rename label.
+// a healthy schema is not applied, validate -t vs local validate. The single-table cases (label after a
+// table rename, column order, a column rename_from error next to NOT NULL) are in
+// internal/differ/new_not_null_edges_test.go.
 
 import (
 	"strings"
@@ -89,52 +91,6 @@ func TestNewNotNull_OneSchemaFails_HealthyNotApplied(t *testing.T) {
 			assert.Empty(t, mock.RecordedCalls(), "the healthy schema must not be applied")
 		})
 	}
-}
-
-// Table renamed in the same plan: the label has the new name.
-func TestNewNotNull_RenamedTable_LabelNewName(t *testing.T) {
-	dir := setupTestProject(t)
-	addTableFile(t, dir, "silver", "b", tableYAML("silver", "b", "rename_from: a\n")+"  - name: n\n    type: INT\n    nullable: false\n")
-	mock := &backendtest.MockUCBackend{}
-	mock.SetFixture(silverRef, []*backend.LiveTable{liveTable("silver", "a")})
-	useSpy(t, newSpy(mock))
-
-	_, stderr, err := executeCmdSplit("plan", "-t", "dev")
-	require.Error(t, err)
-	assert.Contains(t, stderr, `table "silver.b", column "n": a new NOT NULL column`)
-	assert.NotContains(t, stderr, `"silver.a"`)
-	assert.Empty(t, mock.RecordedCalls())
-}
-
-// Two new NOT NULL columns in one table: both, in YAML column order.
-func TestNewNotNull_TwoColumnsOneTable_YAMLOrder(t *testing.T) {
-	dir := setupTestProject(t)
-	addTableFile(t, dir, "silver", "sb", tableYAML("silver", "sb", "")+"  - name: zz\n    type: INT\n    nullable: false\n  - name: aa\n    type: INT\n    nullable: false\n")
-	mock := &backendtest.MockUCBackend{}
-	mock.SetFixture(silverRef, []*backend.LiveTable{liveTable("silver", "sb")})
-	useSpy(t, newSpy(mock))
-
-	_, stderr, err := executeCmdSplit("plan", "-t", "dev")
-	require.Error(t, err)
-	zi := strings.Index(stderr, `column "zz"`)
-	ai := strings.Index(stderr, `column "aa"`)
-	require.GreaterOrEqual(t, zi, 0, stderr)
-	require.GreaterOrEqual(t, ai, 0, stderr)
-	assert.Less(t, zi, ai)
-}
-
-// Fact: with a column rename_from error in the same table only that error is shown.
-func TestNewNotNull_WithColumnRenameError_OnlyRenameShown(t *testing.T) {
-	dir := setupTestProject(t)
-	addTableFile(t, dir, "silver", "sb", tableYAML("silver", "sb", "")+"  - name: y\n    type: INT\n    rename_from: x\n  - name: n\n    type: INT\n    nullable: false\n")
-	mock := &backendtest.MockUCBackend{}
-	mock.SetFixture(silverRef, []*backend.LiveTable{liveTable("silver", "sb")})
-	useSpy(t, newSpy(mock))
-
-	_, stderr, err := executeCmdSplit("plan", "-t", "dev")
-	require.Error(t, err)
-	assert.Contains(t, stderr, `rename_from "x"`)
-	assert.NotContains(t, stderr, "NOT NULL")
 }
 
 // validate -t sees the error (live), local validate does not read live and passes.

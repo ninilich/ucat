@@ -163,6 +163,13 @@ func diffScenarios() []diffScenario {
 				withCols(t)
 				t.Clustering = &config.Clustering{Columns: []string{"id", litName}}
 			})},
+		{"clustering auto unchanged", gdTable("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} }),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} })},
+		{"clustering auto to columns", gdTable("orders", func(t *config.Table) {
+			withCols(t)
+			t.Clustering = &config.Clustering{Columns: []string{"id", litName}}
+		}),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} })},
 		{"clustering keep nested", gdTable("orders", withCols),
 			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Columns: []string{litAB}} })},
 		{"clustering nested replaced by columns", gdTable("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Columns: []string{"id"}} }),
@@ -186,6 +193,8 @@ func diffScenarios() []diffScenario {
 			gdLive("orders", func(t *config.Table) { withCols(t); t.TblProperties = map[string]*string{"k": nil} })},
 		{"table comment set", gdTable("orders", func(t *config.Table) { withCols(t); t.Comment = "it's new" }), gdLive("orders", withCols)},
 		{"table comment unset", gdTable("orders", withCols), gdLive("orders", func(t *config.Table) { withCols(t); t.Comment = litOld })},
+		{"table comment unchanged", gdTable("orders", func(t *config.Table) { withCols(t); t.Comment = "hello" }),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Comment = "hello" })},
 		{"new not null column", gdTable("orders", func(t *config.Table) {
 			t.Columns = append(append([]config.Column{}, baseCols...), config.Column{Name: "req", Type: typINT, Nullable: gdBool(false)}, config.Column{Name: "req2", Type: typINT, Nullable: gdBool(false)})
 		}), gdLive("orders", withCols)},
@@ -290,6 +299,11 @@ func schemaScenarios() []schemaScenario {
 			gdTable("b", func(t *config.Table) { t.Columns = cols; t.Comment = "b" }),
 		}, []*backend.LiveTable{gdLive("a", wc), gdLive("b", wc)}},
 		{"all tables new", []config.Table{gdTable("t2", wc), gdTable("t1", wc)}, nil},
+		// the new NOT NULL error of a renamed table: found through rename_from, labelled with the NEW name
+		{"rename_from not renamed yet plus new not null column", []config.Table{gdTable("new", func(t *config.Table) {
+			t.Columns = gdCols(config.Column{Name: "id", Type: typBIGINT}, config.Column{Name: "n", Type: typINT, Nullable: gdBool(false)})
+			t.RenameFrom = litOld
+		})}, []*backend.LiveTable{gdLive("old", func(t *config.Table) { t.Columns = gdCols(config.Column{Name: "id", Type: typBIGINT}) })}},
 		// the DiffSchema rename warning comes before the diagnostics of Diff for the same table
 		{"rename_from after apply plus partitioning warning", []config.Table{gdTable("new", func(t *config.Table) {
 			t.Columns = cols

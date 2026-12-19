@@ -59,6 +59,9 @@ change 1: create_table destructive=false table=`prod`.`silver`.`t1`
   describe: create table `prod`.`silver`.`t1` (1 column)
   sql: "CREATE TABLE `prod`.`silver`.`t1` (\n  `id` BIGINT\n)"
 diags: none
+== rename_from not renamed yet plus new not null column
+changes: none
+diag: error|table "silver.new", column "n": a new NOT NULL column cannot be added to an existing table (not supported in v1): add it as nullable, fill it with data, then set nullable: false|tables/silver/new.yml
 == rename_from after apply plus partitioning warning
 changes: none
 diag: warning|table "silver.new": rename_from "old" can be removed after apply|tables/silver/new.yml

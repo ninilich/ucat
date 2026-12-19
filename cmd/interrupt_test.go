@@ -43,92 +43,101 @@ func threeAddsSpy(t *testing.T) *spyBackend {
 	return useSpy(t, b)
 }
 
-func TestInterrupt_Apply_BetweenSteps(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	b := threeAddsSpy(t)
-	b.afterApply = func(n int) {
-		if n == 2 {
-			cancel()
-		}
+// Ctrl+C in apply at different moments of a three-step plan: the exit code, the steps that ran, what is on
+// stdout and the last line of stderr. hook is installed on the spy (cancel cancels the command context).
+type interruptMoment struct {
+	name          string
+	canceled      bool // the context is canceled before the command starts
+	hook          func(b *spyBackend, cancel context.CancelFunc)
+	wantCode      int
+	wantCalls     int
+	stdoutHas     []string
+	stdoutNot     []string
+	stdoutEmpty   bool
+	wantStderrEnd string // "" for a success: stderr must not mention an interrupt
+}
+
+func interruptMoments() []interruptMoment {
+	return []interruptMoment{
+		{name: "between steps: the running step is finished, the next one does not start",
+			hook: func(b *spyBackend, cancel context.CancelFunc) {
+				b.afterApply = func(n int) {
+					if n == 2 {
+						cancel()
+					}
+				}
+			},
+			wantCode: 130, wantCalls: 2,
+			stdoutHas:     []string{"[1/3] applied in 1.5s:", "[2/3] applied in 1.5s:"},
+			stdoutNot:     []string{"[3/3]", "Apply complete"},
+			wantStderrEnd: "Error: interrupted after step 2/3; 1 step not applied\n"},
+		{name: "between steps: many skipped",
+			hook:     func(b *spyBackend, cancel context.CancelFunc) { b.afterApply = func(int) { cancel() } },
+			wantCode: 130, wantCalls: 1,
+			wantStderrEnd: "Error: interrupted after step 1/3; 2 steps not applied\n"},
+		{name: "on the last step: everything was applied, the run is a success",
+			hook: func(b *spyBackend, cancel context.CancelFunc) {
+				b.afterApply = func(n int) {
+					if n == 3 {
+						cancel()
+					}
+				}
+			},
+			wantCode: 0, wantCalls: 3, stdoutHas: []string{"Apply complete in "}},
+		{name: "before the first step: the cancel comes while the last schema is listed, the read itself succeeds",
+			hook: func(b *spyBackend, cancel context.CancelFunc) {
+				b.onList = func(context.Context) error {
+					cancel()
+					return nil
+				}
+			},
+			wantCode: 130, wantCalls: 0, stdoutNot: []string{"applied in"},
+			wantStderrEnd: "Error: interrupted before the first step; 3 steps not applied\n"},
+		{name: "context already canceled: the connection is made but no request is sent", canceled: true,
+			hook: func(b *spyBackend, _ context.CancelFunc) {
+				b.onList = func(ctx context.Context) error { return ctx.Err() } // a real backend fails the request like this
+			},
+			wantCode: 130, wantCalls: 0, stdoutEmpty: true,
+			wantStderrEnd: "Error: interrupted during reading the live state\n"},
 	}
-
-	stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
-
-	assert.Equal(t, 130, code)
-	assert.Equal(t, 2, b.applyCalls, "the running step is finished, the next one does not start")
-	assert.Contains(t, stdout, "[1/3] applied in 1.5s:")
-	assert.Contains(t, stdout, "[2/3] applied in 1.5s:")
-	assert.NotContains(t, stdout, "[3/3]")
-	assert.NotContains(t, stdout, "Apply complete")
-	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 2/3; 1 step not applied\n"), "stderr=%q", stderr)
 }
 
-func TestInterrupt_Apply_BetweenSteps_ManySkipped(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	b := threeAddsSpy(t)
-	b.afterApply = func(int) { cancel() }
+func TestInterrupt_Apply_Moments(t *testing.T) {
+	for _, tc := range interruptMoments() {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			b := threeAddsSpy(t)
+			tc.hook(b, cancel)
 
-	_, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
+			stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
 
-	assert.Equal(t, 130, code)
-	assert.Equal(t, 1, b.applyCalls)
-	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted after step 1/3; 2 steps not applied\n"), "stderr=%q", stderr)
-}
-
-// The cancel comes during the last step: everything was applied, the run is a success.
-func TestInterrupt_Apply_OnLastStep_IsSuccess(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	b := threeAddsSpy(t)
-	b.afterApply = func(n int) {
-		if n == 3 {
-			cancel()
-		}
+			assert.Equal(t, tc.wantCode, code, stderr)
+			assert.Equal(t, tc.wantCalls, b.applyCalls)
+			assertMomentOutput(t, tc, stdout, stderr)
+		})
 	}
-
-	stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
-
-	assert.Equal(t, 0, code, stderr)
-	assert.Equal(t, 3, b.applyCalls)
-	assert.Contains(t, stdout, "Apply complete in ")
-	assert.NotContains(t, stderr, "interrupted")
 }
 
-// The cancel comes after the plan was made and before the first step (here: while the last schema is
-// listed, the read itself succeeds): no step runs, exit code 130.
-func TestInterrupt_Apply_BeforeFirstStep(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	b := threeAddsSpy(t)
-	b.onList = func(context.Context) error {
-		cancel()
-		return nil
+func assertMomentOutput(t *testing.T, tc interruptMoment, stdout, stderr string) {
+	t.Helper()
+	for _, s := range tc.stdoutHas {
+		assert.Contains(t, stdout, s)
 	}
-
-	stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
-
-	assert.Equal(t, 130, code)
-	assert.Zero(t, b.applyCalls)
-	assert.NotContains(t, stdout, "applied in")
-	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the first step; 3 steps not applied\n"), "stderr=%q", stderr)
-}
-
-// A context that is canceled from the start never reaches UC: the connection is made (the factory
-// does not take the context) but no request is sent.
-func TestInterrupt_Apply_ContextAlreadyCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	b := threeAddsSpy(t)
-	b.onList = func(ctx context.Context) error { return ctx.Err() } // a real backend fails the request like this
-
-	stdout, stderr, code := runWithContext(ctx, cmdApply, "-t", litDev, flagAutoApprove)
-
-	assert.Equal(t, 130, code)
-	assert.Zero(t, b.applyCalls)
-	assert.Empty(t, stdout)
-	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted during reading the live state\n"), "stderr=%q", stderr)
+	for _, s := range tc.stdoutNot {
+		assert.NotContains(t, stdout, s)
+	}
+	if tc.stdoutEmpty {
+		assert.Empty(t, stdout)
+	}
+	if tc.wantStderrEnd == "" {
+		assert.NotContains(t, stderr, "interrupted")
+		return
+	}
+	assert.True(t, strings.HasSuffix(stderr, tc.wantStderrEnd), "stderr=%q", stderr)
 }
 
 func TestInterrupt_Apply_JSON(t *testing.T) {
@@ -476,3 +485,137 @@ func TestApply_WorkersDecideTheWording(t *testing.T) {
 		assert.NotContains(t, stderr, "Running up to")
 	})
 }
+
+// --- Ctrl+C in validate -t and drop ---
+
+// validate -t: the failures of canceled requests are not printed as findings, the run is interrupted.
+func TestInterrupt_ValidateLive(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := threeAddsSpy(t)
+	b.onList = func(ctx context.Context) error {
+		cancel()
+		return fmt.Errorf("failed in rate limiter: %w", ctx.Err())
+	}
+
+	stdout, stderr, code := runWithContext(ctx, cmdValidate, "-t", litDev)
+
+	assert.Equal(t, 130, code)
+	assert.NotContains(t, stdout, "\u2717")
+	assert.NotContains(t, stdout+stderr, "rate limiter")
+	assert.NotContains(t, stdout+stderr, "context canceled")
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted during live checks\n"), "stderr=%q", stderr)
+}
+
+// Without a cancel the same failure is a finding: "\u2717" and code 1 (the check above is not a blanket silence).
+func TestInterrupt_ValidateLive_OtherFailureIsReported(t *testing.T) {
+	b := threeAddsSpy(t)
+	b.onList = func(context.Context) error { return fmt.Errorf("failed in rate limiter") }
+
+	stdout, _, code := runWithContext(context.Background(), cmdValidate, "-t", litDev)
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stdout, "\u2717")
+}
+
+func dropArgsOf() []string {
+	return []string{cmdDrop, "-t", litDev, flagSchema, litSilver, flagTable, litOrders, flagAutoApprove}
+}
+
+// drop: a signal before the statement is sent drops nothing.
+func TestInterrupt_Drop_BeforeStatement(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	setupTestProject(t)
+	b := useSpy(t, newSpy(nil))
+
+	stdout, stderr, code := runWithContext(ctx, dropArgsOf()...)
+
+	assert.Equal(t, 130, code)
+	assert.Zero(t, b.applyCalls)
+	assert.NotContains(t, stdout, "dropped")
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the drop; nothing was dropped\n"), "stderr=%q", stderr)
+}
+
+// drop: a signal during connect (client construction is not cancellable) drops nothing either.
+func TestInterrupt_Drop_DuringConnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	setupTestProject(t)
+	m := &backendtest.MockUCBackend{}
+	useBackendFactory(t, func(_, _ string) (backend.UCBackend, error) {
+		cancel() // Ctrl+C arrives while the client is being built
+		return m, nil
+	})
+
+	stdout, stderr, code := runWithContext(ctx, dropArgsOf()...)
+
+	assert.Equal(t, 130, code)
+	assert.Empty(t, m.RecordedCalls())
+	assert.NotContains(t, stdout, "dropped")
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the drop; nothing was dropped\n"), "stderr=%q", stderr)
+}
+
+// drop: a signal during the lookup of the table drops nothing either.
+func TestInterrupt_Drop_DuringLookup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	setupTestProject(t)
+	b := newSpy(ordersMock())
+	b.onList = func(ctx context.Context) error {
+		cancel() // Ctrl+C arrives while the tables are listed
+		return fmt.Errorf("listing: %w", ctx.Err())
+	}
+	useSpy(t, b)
+
+	stdout, stderr, code := runWithContext(ctx, dropArgsOf()...)
+
+	assert.Equal(t, 130, code)
+	assert.Zero(t, b.applyCalls)
+	assert.NotContains(t, stdout, "dropped")
+	assert.True(t, strings.HasSuffix(stderr, "Error: interrupted before the drop; nothing was dropped\n"), "stderr=%q", stderr)
+}
+
+// drop: a signal while the statement runs does not cut it (the context of the statement is not canceled)
+// and the drop is reported as done.
+func TestInterrupt_Drop_StatementIsAwaited(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	setupTestProject(t)
+	b := newSpy(ordersMock())
+	seen := context.DeadlineExceeded
+	b.onApply = func(stmtCtx context.Context) {
+		cancel() // Ctrl+C arrives while the DROP runs
+		seen = stmtCtx.Err()
+	}
+	useSpy(t, b)
+
+	stdout, stderr, code := runWithContext(ctx, dropArgsOf()...)
+
+	assert.Equal(t, 0, code, stderr)
+	assert.NoError(t, seen, "the statement must not see the cancel")
+	assert.Equal(t, 1, b.applyCalls)
+	assert.Contains(t, stdout, "dropped")
+}
+
+// The diagnostics of a checker whose request was canceled are an effect of the cancel: none of them is printed.
+func TestInterrupt_PreflightStage_NoDiagnosticsOfCanceledChecks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	setupPlanProject(t)
+	m := &backendtest.MockUCBackend{}
+	live := liveOrders("id", "extra_col")
+	live.Catalog = "" // not in the live state of preflight: its properties are requested from the backend
+	m.SetFixture(jsonSilverRef, []*backend.LiveTable{live})
+	useBackendFactory(t, func(_, _ string) (backend.UCBackend, error) {
+		return &cancelPropsBackend{MockUCBackend: m, cancel: cancel}, nil
+	})
+
+	stdout, stderr, code := runWithContext(ctx, cmdPlan, "-t", litDev)
+
+	assert.Equal(t, 130, code)
+	assert.Empty(t, stdout)
+	assert.Equal(t, "Error: interrupted during preflight checks\n", stderr)
+}
+
+var _ backend.UCBackend = (*spyBackend)(nil)

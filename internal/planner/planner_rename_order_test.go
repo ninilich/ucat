@@ -91,54 +91,26 @@ func renamedTableChanges(oldName, newName string) []change.Change {
 	}
 }
 
-func TestPlan_RenameTableFirst_ExactOrder(t *testing.T) {
-	p := change.TablePath{Catalog: litCat, Schema: litSch, Name: litNew}
-	rename := &change.RenameTableChange{OldPath: change.TablePath{Catalog: litCat, Schema: litSch, Name: litOld}, NewName: litNew}
-	set := &change.SetTBLPropertiesChange{Base: change.Base{Table: p}, Properties: map[string]string{"k": "v"}}
-	unset := &change.UnsetTBLPropertiesChange{Base: change.Base{Table: p}, Keys: []string{litOld}}
-	add := &change.AddColumnChange{Base: change.Base{Table: p}, Column: config.Column{Name: "c", Type: typINT}}
-	renCol := &change.RenameColumnChange{Base: change.Base{Table: p}, OldName: "a", NewName: "b"}
-	clus := &change.AlterClusteringChange{Base: change.Base{Table: p}, Clustering: &config.Clustering{Auto: true}}
-	cmt := &change.AlterTableCommentChange{Base: change.Base{Table: p}, Comment: "x"}
-	dropCol := &change.DropColumnChange{Base: change.Base{Table: p}, ColumnName: "z"}
-
-	// Shuffled input.
-	in := []change.Change{dropCol, cmt, unset, renCol, set, clus, add, rename}
-	result := planner.Plan(in)
-	require.Len(t, result, 8)
-
-	assert.Same(t, rename, result[0], "RenameTable first")
-	assert.ElementsMatch(t, []change.Change{set, unset}, result[1:3], "tblproperties group second")
-	assert.ElementsMatch(t, []change.Change{add, renCol, clus, cmt}, result[3:7], "column/clustering/comment group third")
-	assert.Same(t, dropCol, result[7], "DropColumn last")
-}
-
-func TestPlan_RenameTable_PrecedesSetAndRenameColumn(t *testing.T) {
-	p := change.TablePath{Catalog: litCat, Schema: litSch, Name: litNew}
-	in := []change.Change{
-		&change.RenameColumnChange{Base: change.Base{Table: p}, OldName: "a", NewName: "b"},
-		&change.SetTBLPropertiesChange{Base: change.Base{Table: p}, Properties: map[string]string{propColumnMapping: litName}},
-		&change.RenameTableChange{OldPath: change.TablePath{Catalog: litCat, Schema: litSch, Name: "old"}, NewName: "new"},
-	}
-	result := planner.Plan(in)
-	assert.Equal(t, []change.Kind{change.RenameTable, change.SetTBLProperties, change.RenameColumn}, typesOf(result))
-}
-
-func TestPlan_RenameTableFirst_InvariantAcrossPermutations(t *testing.T) {
-	var base []change.Change
-	base = append(base, renamedTableChanges("a_old", "a_new")...)
-	base = append(base, renamedTableChanges("b_old", "b_new")...)
-	other := change.TablePath{Catalog: litCat, Schema: litSch, Name: litOther}
-	base = append(base,
-		&change.SetTBLPropertiesChange{Base: change.Base{Table: other}, Properties: map[string]string{"k": "v"}},
-		&change.AddColumnChange{Base: change.Base{Table: other}, Column: config.Column{Name: "c", Type: "INT"}},
-		&change.CreateTableChange{Base: change.Base{Table: change.TablePath{Catalog: litCat, Schema: litSch, Name: "fresh"}}},
-		&change.DropTableChange{Base: change.Base{Table: change.TablePath{Catalog: litCat, Schema: litSch, Name: "gone"}}},
-		&change.DropColumnChange{Base: change.Base{Table: other}, ColumnName: "z"},
-	)
+// permutationsOf returns the orders of base to try: every permutation for up to six changes, else every
+// rotation, every reversed rotation and 50 seeded shuffles.
+func permutationsOf(base []change.Change) [][]change.Change {
 	n := len(base)
-
 	var perms [][]change.Change
+	if n <= 6 {
+		var rec func(prefix, rest []change.Change)
+		rec = func(prefix, rest []change.Change) {
+			if len(rest) == 0 {
+				perms = append(perms, prefix)
+				return
+			}
+			for i := range rest {
+				next := append(append([]change.Change{}, rest[:i]...), rest[i+1:]...)
+				rec(append(append([]change.Change{}, prefix...), rest[i]), next)
+			}
+		}
+		rec(nil, base)
+		return perms
+	}
 	for r := 0; r < n; r++ {
 		rot := append(append([]change.Change{}, base[r:]...), base[:r]...)
 		rev := make([]change.Change, n)
@@ -153,11 +125,90 @@ func TestPlan_RenameTableFirst_InvariantAcrossPermutations(t *testing.T) {
 		rng.Shuffle(n, func(a, b int) { s[a], s[b] = s[b], s[a] })
 		perms = append(perms, s)
 	}
+	return perms
+}
 
-	for i, in := range perms {
-		result := planner.Plan(in)
-		require.Len(t, result, n)
-		assertRenameFirst(t, result, "permutation #"+string(rune('A'+i%26)))
+// orderFixture is a set of changes of which the planner must give the same order of constraints whatever order
+// they come in; check looks at the plan.
+type orderFixture struct {
+	name    string
+	changes []change.Change
+	check   func(t *testing.T, plan []change.Change)
+}
+
+func orderFixtures() []orderFixture {
+	p := change.TablePath{Catalog: litCat, Schema: litSch, Name: litNew}
+	rename := &change.RenameTableChange{OldPath: change.TablePath{Catalog: litCat, Schema: litSch, Name: litOld}, NewName: litNew}
+	set := &change.SetTBLPropertiesChange{Base: change.Base{Table: p}, Properties: map[string]string{"k": "v"}}
+	unset := &change.UnsetTBLPropertiesChange{Base: change.Base{Table: p}, Keys: []string{litOld}}
+	add := &change.AddColumnChange{Base: change.Base{Table: p}, Column: config.Column{Name: "c", Type: typINT}}
+	renCol := &change.RenameColumnChange{Base: change.Base{Table: p}, OldName: "a", NewName: "b"}
+	clus := &change.AlterClusteringChange{Base: change.Base{Table: p}, Clustering: &config.Clustering{Auto: true}}
+	cmt := &change.AlterTableCommentChange{Base: change.Base{Table: p}, Comment: "x"}
+	dropCol := &change.DropColumnChange{Base: change.Base{Table: p}, ColumnName: "z"}
+
+	mapping := &change.SetTBLPropertiesChange{Base: change.Base{Table: testPath}, Properties: map[string]string{propColumnMapping: litName}}
+	renameInTbl := &change.RenameColumnChange{Base: change.Base{Table: testPath}, OldName: litUserName, NewName: litFullName}
+	addInTbl := &change.AddColumnChange{Base: change.Base{Table: testPath}, Column: config.Column{Name: "new_col", Type: typSTRING}}
+	// the column mapping must be set before a column is renamed (CREATE -> SET mapping -> RENAME COLUMN)
+	setBeforeRename := func(t *testing.T, plan []change.Change) {
+		t.Helper()
+		assert.Less(t, indexOfChange(plan, mapping), indexOfChange(plan, renameInTbl),
+			"column mapping must be set before the rename of a column: %v", typesOf(plan))
+	}
+
+	var twoRenamed []change.Change
+	twoRenamed = append(twoRenamed, renamedTableChanges("a_old", "a_new")...)
+	twoRenamed = append(twoRenamed, renamedTableChanges("b_old", "b_new")...)
+	other := change.TablePath{Catalog: litCat, Schema: litSch, Name: litOther}
+	twoRenamed = append(twoRenamed,
+		&change.SetTBLPropertiesChange{Base: change.Base{Table: other}, Properties: map[string]string{"k": "v"}},
+		&change.AddColumnChange{Base: change.Base{Table: other}, Column: config.Column{Name: "c", Type: "INT"}},
+		&change.CreateTableChange{Base: change.Base{Table: change.TablePath{Catalog: litCat, Schema: litSch, Name: "fresh"}}},
+		&change.DropTableChange{Base: change.Base{Table: change.TablePath{Catalog: litCat, Schema: litSch, Name: "gone"}}},
+		&change.DropColumnChange{Base: change.Base{Table: other}, ColumnName: "z"},
+	)
+
+	return []orderFixture{
+		// both input orders (wrong and already correct) are among the permutations
+		{"SetTBLProperties before RenameColumn", []change.Change{renameInTbl, mapping}, setBeforeRename},
+		{"SetTBLProperties before RenameColumn with an AddColumn mixed in", []change.Change{renameInTbl, addInTbl, mapping}, setBeforeRename},
+		{"RenameTable, then SetTBLProperties, then RenameColumn", []change.Change{
+			&change.RenameColumnChange{Base: change.Base{Table: p}, OldName: "a", NewName: "b"},
+			&change.SetTBLPropertiesChange{Base: change.Base{Table: p}, Properties: map[string]string{propColumnMapping: litName}},
+			&change.RenameTableChange{OldPath: change.TablePath{Catalog: litCat, Schema: litSch, Name: "old"}, NewName: "new"},
+		}, func(t *testing.T, plan []change.Change) {
+			t.Helper()
+			assert.Equal(t, []change.Kind{change.RenameTable, change.SetTBLProperties, change.RenameColumn}, typesOf(plan))
+		}},
+		{"one renamed table: the groups in order", []change.Change{rename, set, unset, add, renCol, clus, cmt, dropCol}, func(t *testing.T, plan []change.Change) {
+			t.Helper()
+			require.Len(t, plan, 8)
+			assert.Same(t, rename, plan[0], "RenameTable first")
+			assert.ElementsMatch(t, []change.Change{set, unset}, plan[1:3], "tblproperties group second")
+			assert.ElementsMatch(t, []change.Change{add, renCol, clus, cmt}, plan[3:7], "column/clustering/comment group third")
+			assert.Same(t, dropCol, plan[7], "DropColumn last")
+		}},
+		{"two renamed tables among other tables: RenameTable before everything of its table", twoRenamed, func(t *testing.T, plan []change.Change) {
+			t.Helper()
+			assertRenameFirst(t, plan, "plan")
+		}},
+	}
+}
+
+func TestPlan_OrderHoldsForEveryInputOrder(t *testing.T) {
+	for _, f := range orderFixtures() {
+		t.Run(f.name, func(t *testing.T) {
+			perms := permutationsOf(f.changes)
+			for i, in := range perms {
+				plan := planner.Plan(in)
+				require.Len(t, plan, len(f.changes), "permutation #%d", i)
+				f.check(t, plan)
+				if t.Failed() {
+					t.Fatalf("permutation #%d: input %v, plan %v", i, typesOf(in), typesOf(plan))
+				}
+			}
+		})
 	}
 }
 

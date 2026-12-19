@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# E5: ucat init - empty target list and duplicate target names (local, no UC).
+# E5: ucat init with the real binary, real stdin and exit code, and the file tree it leaves (local, no UC).
+# One error and one happy path: the other inputs (empty list, case-insensitive and non-adjacent duplicates,
+# whitespace) and the content of every file are pinned by the cmd golden files init_*.golden.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 INIT_HEAD='proj\nmain\nsilver\nsilver\n'
@@ -18,10 +20,7 @@ init_case() {
   expect_empty_dir "E5 $1" "$d"
 }
 
-init_case "empty list ','" ',' 'Error: target names: at least one name is required'
 init_case "dev,dev" 'dev,dev' 'Error: duplicate target name "dev"'
-init_case "dev,prod,Dev" 'dev,prod,Dev' 'Error: duplicate target name "Dev"'
-init_case "spaces ' dev , dev '" ' dev , dev ' 'Error: duplicate target name "dev"'
 
 # Happy path: two distinct targets.
 d="$WORK/init_ok"

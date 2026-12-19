@@ -104,6 +104,7 @@ func TestForeignMatrix_PlanApplyValidate(t *testing.T) {
 				} else {
 					require.NoError(t, err, "stderr: %s", stderr)
 					assert.NotContains(t, stderr, foreignRule)
+					assert.Empty(t, stderr, "foreign objects nobody names are ignored without a word")
 				}
 				// foreign objects nobody names never speak
 				for _, noise := range []string{"noise_view", "noise_ice", "noise_ext"} {

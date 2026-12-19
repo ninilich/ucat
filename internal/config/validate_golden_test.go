@@ -103,6 +103,14 @@ func checkFixtures() []checkFixture {
 		{"c10", one(tbl("t", func(t *config.Table) { t.Columns = cols(config.Column{Name: "Id", Type: typINT, RenameFrom: "ID"}) })), "rename_from is same as name"},
 		{"c11", one(tbl("a.b c", nil)), "name contains a dot or whitespace"},
 		{"c12", two(tbl("n1", func(t *config.Table) { t.RenameFrom = litOld }), tbl("n2", func(t *config.Table) { t.RenameFrom = litOld })), "is used by both table"},
+		{"c12-three-tables", resolvedConfig([]config.Table{
+			tbl("a", func(t *config.Table) { t.RenameFrom = litOld }),
+			tbl("b", func(t *config.Table) { t.RenameFrom = litOld }),
+			tbl("c", func(t *config.Table) { t.RenameFrom = litOld })}), `rename_from "old" is used by both`},
+		{"c12-different-schemas-ok", twoSchemaConfig([]config.Table{
+			tbl("a", func(t *config.Table) { t.RenameFrom = litOld }),
+			tbl("b", func(t *config.Table) { t.RenameFrom = litOld; t.Schema = litGold; t.ResolvedSchema = litGold })}), ""},
+		{"c12-empty-rename-from-ok", two(tbl("a", nil), tbl("b", nil)), ""},
 		{"c13", one(tbl("t", func(t *config.Table) {
 			t.Columns = cols(config.Column{Name: litAB, Type: typINT}, config.Column{Name: "c.d", Type: typINT})
 		})), "column \"a b\": name contains"},

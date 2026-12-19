@@ -205,41 +205,6 @@ func TestLifecycle_createRenameColumnReplanEmpty(t *testing.T) {
 
 // --- S: SQL of existing Change types is unchanged ---
 
-func TestChangeSQL_ExactDiffer(t *testing.T) {
-	p := change.TablePath{Catalog: "cat", Schema: "sch", Name: "tbl"}
-	cases := []struct {
-		name string
-		ch   change.Change
-		want string
-	}{
-		{"add", &change.AddColumnChange{Base: change.Base{Table: p}, Column: config.Column{Name: "c", Type: typINT, Comment: "it's"}},
-			"ALTER TABLE `cat`.`sch`.`tbl` ADD COLUMN `c` INT COMMENT 'it\\'s'"},
-		{"drop", &change.DropColumnChange{Base: change.Base{Table: p}, ColumnName: "c"},
-			"ALTER TABLE `cat`.`sch`.`tbl` DROP COLUMN `c`"},
-		{"alter type", &change.AlterColumnChange{Base: change.Base{Table: p}, ColumnName: "c", Kind: change.AlterType, NewValue: typBIGINT},
-			"ALTER TABLE `cat`.`sch`.`tbl` ALTER COLUMN `c` TYPE BIGINT"},
-		{"rename column", &change.RenameColumnChange{Base: change.Base{Table: p}, OldName: "a", NewName: "b"},
-			"ALTER TABLE `cat`.`sch`.`tbl` RENAME COLUMN `a` TO `b`"},
-		{"rename table", &change.RenameTableChange{OldPath: p, NewName: "n"},
-			"ALTER TABLE `cat`.`sch`.`tbl` RENAME TO `cat`.`sch`.`n`"},
-		{"set props", &change.SetTBLPropertiesChange{Base: change.Base{Table: p}, Properties: map[string]string{"b": "2", "a": "1"}},
-			"ALTER TABLE `cat`.`sch`.`tbl` SET TBLPROPERTIES ('a'='1', 'b'='2')"},
-		{"unset props", &change.UnsetTBLPropertiesChange{Base: change.Base{Table: p}, Keys: []string{"b", "a"}},
-			"ALTER TABLE `cat`.`sch`.`tbl` UNSET TBLPROPERTIES ('a', 'b')"},
-		{"clustering", &change.AlterClusteringChange{Base: change.Base{Table: p}, Clustering: &config.Clustering{Columns: []string{"x", "y"}}},
-			"ALTER TABLE `cat`.`sch`.`tbl` CLUSTER BY (`x`, `y`)"},
-		{"comment", &change.AlterTableCommentChange{Base: change.Base{Table: p}, Comment: "hi"},
-			"COMMENT ON TABLE `cat`.`sch`.`tbl` IS 'hi'"},
-		{"drop table", &change.DropTableChange{Base: change.Base{Table: p}},
-			"DROP TABLE IF EXISTS `cat`.`sch`.`tbl`"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, tc.ch.SQL())
-		})
-	}
-}
-
 // --- live clustering on a nested field is left untouched when YAML has no clustering block ---
 
 func TestDiff_NestedLiveClustering_NotTouchedWithoutBlock(t *testing.T) {

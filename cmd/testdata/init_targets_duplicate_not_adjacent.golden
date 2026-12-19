@@ -1,0 +1,14 @@
+-- stdin
+"proj\nmain\nsilver\nsilver\ndev,prod,Dev\n"
+-- exit code
+1
+-- stdout
+| Project name: 
+| Logical catalog name [main]: 
+| Logical schema name: 
+| UC schema name [silver]: 
+| Target names (comma-separated) [dev]: 
+-- stderr
+| Error: duplicate target name "Dev"
+-- files
+(none)

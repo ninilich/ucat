@@ -38,15 +38,10 @@ func TestApplyPrompt_NonTerminal_NextOutputOnNewLine(t *testing.T) {
 				} else {
 					require.Error(t, err)
 				}
+				if answer == "" {
+					assert.Equal(t, 1, strings.Count(stdout+stderr, "apply cancelled: no input"), "stdout=%q stderr=%q", stdout, stderr)
+				}
 			})
 		}
 	}
-}
-
-// Declined: the error line is on its own line, not glued to the prompt (text and --json).
-func TestApplyPrompt_NonTerminal_ErrorOnOwnLine(t *testing.T) {
-	_, stdout, stderr, err := runDestructiveApply(t, false, func(t *testing.T) { useStdin(t, "no\n") })
-	require.Error(t, err)
-	assert.Contains(t, stdout, "Type 'yes' to confirm: \n")
-	assert.NotContains(t, stdout+stderr, "confirm: Error")
 }

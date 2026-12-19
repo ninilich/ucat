@@ -1,11 +1,10 @@
 package change_test
 
-// SQL escaping at every site where user data meets SQL:
-//   - backslash and apostrophe in string literals (comments, tblproperties keys and values);
+// SQL escaping, structural checks: exact-expected SQL for backslash, apostrophe and reserved words is in
+// sql_golden_test.go. Here:
 //   - hostile catalog, schema, table and column names stay inside their backtick identifiers
 //     (checked structurally: the SQL is scanned like the Databricks lexer, and the identifiers found
-//     must be exactly the names that were put in, in order);
-//   - reserved words as column names are quoted.
+//     must be exactly the names that were put in, in order).
 
 import (
 	"fmt"
@@ -18,61 +17,6 @@ import (
 	"github.com/ninilich/ucat/internal/change"
 	"github.com/ninilich/ucat/internal/config"
 )
-
-var escTable = change.TablePath{Catalog: "c", Schema: "s", Name: "t"}
-
-func TestSQL_BackslashEscaping_AddColumnComment(t *testing.T) {
-	ch := &change.AddColumnChange{
-		Base:   change.Base{Table: escTable},
-		Column: config.Column{Name: "a", Type: typSTRING, Comment: `a\nb it's x\`},
-	}
-	assert.Contains(t, ch.SQL(), `COMMENT 'a\\nb it\'s x\\'`)
-}
-
-func TestSQL_BackslashEscaping_AlterColumnComment(t *testing.T) {
-	ch := &change.AlterColumnChange{
-		Base:       change.Base{Table: escTable},
-		ColumnName: "a",
-		Kind:       change.AlterComment,
-		NewValue:   `a\nb x\`,
-	}
-	assert.Contains(t, ch.SQL(), `COMMENT 'a\\nb x\\'`)
-}
-
-func TestSQL_BackslashEscaping_AlterTableComment(t *testing.T) {
-	ch := &change.AlterTableCommentChange{Base: change.Base{Table: escTable}, Comment: `it's \'x`}
-	assert.Contains(t, ch.SQL(), `IS 'it\'s \\\'x'`)
-}
-
-func TestSQL_BackslashEscaping_SetTBLProperties(t *testing.T) {
-	ch := &change.SetTBLPropertiesChange{
-		Base:       change.Base{Table: escTable},
-		Properties: map[string]string{`k\1`: `a\b'c`},
-	}
-	assert.Contains(t, ch.SQL(), `'k\\1'='a\\b\'c'`)
-}
-
-func TestSQL_BackslashEscaping_UnsetTBLProperties(t *testing.T) {
-	ch := &change.UnsetTBLPropertiesChange{Base: change.Base{Table: escTable}, Keys: []string{`k\1'`}}
-	assert.Contains(t, ch.SQL(), `'k\\1\''`)
-}
-
-func TestSQL_BackslashEscaping_CreateTable(t *testing.T) {
-	v := `v\x`
-	ch := &change.CreateTableChange{
-		Base: change.Base{Table: escTable},
-		Def: config.Table{
-			Name:          "t",
-			Comment:       `path C:\tmp`,
-			Columns:       []config.Column{{Name: "a", Type: typSTRING, Comment: `col\n'`}},
-			TblProperties: map[string]*string{`k\1`: &v},
-		},
-	}
-	sql := ch.SQL()
-	assert.Contains(t, sql, `COMMENT 'col\\n\''`)
-	assert.Contains(t, sql, `COMMENT 'path C:\\tmp'`)
-	assert.Contains(t, sql, `'k\\1'='v\\x'`)
-}
 
 // scanIdents returns the decoded backtick-quoted identifiers of sql (outside single-quoted literals, where a
 // backslash escapes the next character) and the SQL with identifiers and literals removed.
@@ -201,127 +145,3 @@ func TestChangeSQL_HostileNames_StayInsideIdentifiers(t *testing.T) {
 }
 
 // --- Adversarial inputs - SQL escaping ---
-
-// TestAddColumnChange_SQL_ApostropheInComment verifies that an apostrophe in a column
-// comment is properly escaped in the resulting SQL.
-// Unescaped: COMMENT 'O'Neil's data' → broken SQL.
-// Acceptable: COMMENT 'O”Neil”s data' or COMMENT "O'Neil's data".
-func TestAddColumnChange_SQL_ApostropheInComment(t *testing.T) {
-	ch := &change.AddColumnChange{
-		Base:   change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}},
-		Column: config.Column{Name: "col", Type: "STRING", Comment: "O'Neil's data"},
-	}
-	sql := ch.SQL()
-	// The raw apostrophe sequence 'O'Neil would break SQL parsing.
-	// After escaping, it should appear as ''O''Neil'' or be wrapped differently.
-	assert.NotContains(t, sql, "COMMENT 'O'Neil",
-		"apostrophe in column comment must be escaped; SQL would be invalid: %s", sql)
-}
-
-// TestSetTBLPropertiesChange_SQL_ApostropheInKey verifies that an apostrophe in a
-// tblproperties key is properly escaped.
-func TestSetTBLPropertiesChange_SQL_ApostropheInKey(t *testing.T) {
-	ch := &change.SetTBLPropertiesChange{
-		Base:       change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}},
-		Properties: map[string]string{"key'with'apostrophe": "value"},
-	}
-	sql := ch.SQL()
-	// 'key'with'apostrophe' is broken SQL; must be escaped.
-	assert.NotContains(t, sql, "'key'with'",
-		"apostrophe in tblproperties key must be escaped; SQL would be invalid: %s", sql)
-}
-
-// TestSetTBLPropertiesChange_SQL_ApostropheInValue verifies that an apostrophe in a
-// tblproperties value is properly escaped.
-func TestSetTBLPropertiesChange_SQL_ApostropheInValue(t *testing.T) {
-	ch := &change.SetTBLPropertiesChange{
-		Base:       change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}},
-		Properties: map[string]string{"myKey": "val'ue"},
-	}
-	sql := ch.SQL()
-	// 'val'ue' is broken SQL; must be escaped.
-	assert.NotContains(t, sql, "'val'ue'",
-		"apostrophe in tblproperties value must be escaped; SQL would be invalid: %s", sql)
-}
-
-// TestAddColumnChange_SQL_ReservedWordColumnName verifies that a reserved SQL keyword
-// used as a column name is properly backtick-quoted in the SQL output.
-func TestAddColumnChange_SQL_ReservedWordColumnName(t *testing.T) {
-	ch := &change.AddColumnChange{
-		Base:   change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}},
-		Column: config.Column{Name: litOrder, Type: typBIGINT},
-	}
-	sql := ch.SQL()
-	assert.Contains(t, sql, "`order`",
-		"reserved word column name 'order' must be backtick-quoted in SQL; got: %s", sql)
-}
-
-// TestCreateTableChange_SQL_ReservedWordColumnName verifies that reserved word column
-// names are backtick-quoted inside CREATE TABLE as well.
-func TestCreateTableChange_SQL_ReservedWordColumnName(t *testing.T) {
-	ch := &change.CreateTableChange{
-		Base: change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: "events"}},
-		Def: config.Table{
-			Name:   "events",
-			Schema: litSilver,
-			Columns: []config.Column{
-				{Name: "date", Type: "DATE"},
-				{Name: "table", Type: "STRING"},
-			},
-		},
-	}
-	sql := ch.SQL()
-	assert.Contains(t, sql, "`date`",
-		"reserved word column 'date' must be backtick-quoted in CREATE TABLE; got: %s", sql)
-	assert.Contains(t, sql, "`table`",
-		"reserved word column 'table' must be backtick-quoted in CREATE TABLE; got: %s", sql)
-}
-
-// TestAlterColumnChange_SQL_ApostropheInComment verifies escaping for ALTER COLUMN COMMENT.
-func TestAlterColumnChange_SQL_ApostropheInComment(t *testing.T) {
-	ch := &change.AlterColumnChange{
-		Base:       change.Base{Table: change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}},
-		ColumnName: "name",
-		Kind:       change.AlterComment,
-		OldValue:   litOld,
-		NewValue:   "it's a test",
-	}
-	sql := ch.SQL()
-	// COMMENT 'it's a test' is broken SQL.
-	assert.NotContains(t, sql, "COMMENT 'it's",
-		"apostrophe in column comment must be escaped in ALTER COLUMN COMMENT; SQL: %s", sql)
-}
-
-// TestCreateTableChange_SQL_ApostropheInComment verifies escaping inside CREATE TABLE.
-func TestCreateTableChange_SQL_ApostropheInComment(t *testing.T) {
-	ch := &change.CreateTableChange{
-		Base: change.Base{Table: change.TablePath{Catalog: "prod", Schema: litSilver, Name: litOrders}},
-		Def: config.Table{
-			Name:   litOrders,
-			Schema: litSilver,
-			Columns: []config.Column{
-				{Name: "id", Type: "BIGINT", Comment: "user's id"},
-			},
-		},
-	}
-	sql := ch.SQL()
-	// COMMENT 'user's id' is broken SQL.
-	assert.NotContains(t, sql, "COMMENT 'user's",
-		"apostrophe in column comment must be escaped inside CREATE TABLE; SQL: %s", sql)
-}
-
-// TestCreateTableChange_SQL_ApostropheInTableComment verifies escaping in table-level comment.
-func TestCreateTableChange_SQL_ApostropheInTableComment(t *testing.T) {
-	ch := &change.CreateTableChange{
-		Base: change.Base{Table: change.TablePath{Catalog: "prod", Schema: "silver", Name: "orders"}},
-		Def: config.Table{
-			Name:    "orders",
-			Schema:  "silver",
-			Comment: "O'Brien's orders",
-		},
-	}
-	sql := ch.SQL()
-	// COMMENT 'O'Brien's orders' is broken SQL.
-	assert.NotContains(t, sql, "COMMENT 'O'Brien",
-		"apostrophe in table comment must be escaped; SQL: %s", sql)
-}
