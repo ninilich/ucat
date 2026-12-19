@@ -26,8 +26,9 @@ func TestApply_BackslashEscapedInSQL(t *testing.T) {
 	b.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}, []*backend.LiveTable{})
 	useSpy(t, b)
 
-	_, err := executeCmd("apply", "-t", "dev", "--auto-approve")
+	_, stderr, err := executeCmdSplit("apply", "-t", "dev", "--auto-approve")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 
 	require.Len(t, b.sqls, 1)
 	sql := b.sqls[0]

@@ -46,8 +46,9 @@ func TestListError_PlanTwoSchemasFail_NamesOne(t *testing.T) {
 	setupMultiSchemaProject(t)
 	useSpy(t, listFailSpy())
 
-	_, err := executeCmd("plan", "-t", "dev")
+	stdout, _, err := executeCmdSplit("plan", "-t", "dev")
 	require.Error(t, err)
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Equal(t, 1, codeOf(err))
 	assert.Regexp(t, `^list tables in dev\.(silver|gold|bronze): list tables boom$`, err.Error())
 }
@@ -176,8 +177,9 @@ func TestPull_NonWindows_ReservedNamesWritten(t *testing.T) {
 	useGOOS(t, "linux")
 	pullTablesIn(t, "silver", "con", "nul")
 
-	_, err := executeCmd("pull", "-t", "dev")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 	assert.FileExists(t, filepath.Join(tmpDir, "tables", "silver", "con.yml"))
 	assert.FileExists(t, filepath.Join(tmpDir, "tables", "silver", "nul.yml"))
 }

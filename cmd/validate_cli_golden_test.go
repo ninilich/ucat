@@ -7,7 +7,7 @@ package cmd
 //
 // Regenerate after an intended change:
 //
-//	go test ./cmd -run TestValidateCLI_Golden -update
+//	UCAT_UPDATE_GOLDEN=1 go test ./cmd -run TestValidateCLI_Golden
 
 import (
 	"fmt"
@@ -97,7 +97,7 @@ func cliProjects() []cliProject {
 }
 
 // TestValidateCLI_Golden pins validate, validate -t dev and plan -t dev for each project.
-// Update: go test ./cmd -run TestValidateCLI_Golden -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./cmd -run TestValidateCLI_Golden
 func TestValidateCLI_Golden(t *testing.T) {
 	cmds := [][]string{{cmdValidate}, {cmdValidate, "-t", litDev}, {cmdPlan, "-t", litDev}}
 	for _, p := range cliProjects() {

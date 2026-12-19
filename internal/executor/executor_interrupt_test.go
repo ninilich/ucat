@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ninilich/ucat/internal/backend"
@@ -131,8 +132,22 @@ func TestExecute_Interrupt_BeforePromptShowsNoPrompt(t *testing.T) {
 	assert.Empty(t, out.String())
 }
 
-// A cancel while the prompt waits for the answer ends the wait: nothing runs, the answer is not needed.
+// A cancel while the prompt waits for the answer ends the wait: nothing runs, the answer is not needed. The
+// second row cancels at the moment the prompt is written, before the read starts: the input is never read.
 func TestExecute_Interrupt_DuringPrompt(t *testing.T) {
+	t.Run("cancel while the read waits", func(t *testing.T) { runPromptCancel(t, false) })
+	t.Run("already canceled when the read would start", func(t *testing.T) { runPromptCancel(t, true) })
+}
+
+type promptOutcome struct {
+	res executor.Result
+	err error
+}
+
+// runPromptCancel runs a destructive plan whose prompt is canceled either while the read waits or by the
+// writer at the moment the prompt is written, and checks what Execute reports.
+func runPromptCancel(t *testing.T, cancelOnWrite bool) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pr, pw := io.Pipe()
@@ -144,19 +159,25 @@ func TestExecute_Interrupt_DuringPrompt(t *testing.T) {
 		return pr.Read(p)
 	})
 	b := &hookBackend{}
-
-	type outcome struct {
-		res executor.Result
-		err error
-	}
-	done := make(chan outcome, 1)
 	var out bytes.Buffer // written by Execute only; read after it returned
+	var w io.Writer = &out
+	if cancelOnWrite {
+		w = writerFunc(func(p []byte) (int, error) {
+			if strings.Contains(string(p), "Type 'yes' to confirm") {
+				cancel()
+			}
+			return out.Write(p)
+		})
+	}
+	done := make(chan promptOutcome, 1)
 	go func() {
-		res, err := executor.Execute(ctx, []change.Change{dropTableChange()}, b, executor.ExecOpts{Now: frozenNow}, in, &out)
-		done <- outcome{res, err}
+		res, err := executor.Execute(ctx, []change.Change{dropTableChange()}, b, executor.ExecOpts{Now: frozenNow}, in, w)
+		done <- promptOutcome{res, err}
 	}()
-	<-reading // the prompt is waiting for input
-	cancel()
+	if !cancelOnWrite {
+		<-reading // the prompt is waiting for input
+		cancel()
+	}
 
 	select {
 	case o := <-done:
@@ -164,10 +185,26 @@ func TestExecute_Interrupt_DuringPrompt(t *testing.T) {
 		assert.Equal(t, executor.Result{Total: 1, Skipped: 1, Aborted: executor.AbortInterrupted}, o.res)
 		assert.Empty(t, b.RecordedCalls())
 		assert.True(t, strings.HasSuffix(out.String(), "Type 'yes' to confirm: \n"), "the prompt line is ended before the error: %q", out.String())
+		assertReadStarted(t, reading, !cancelOnWrite)
 	case <-time.After(10 * time.Second):
 		t.Fatal("Execute did not return after the cancel")
 	}
 }
+
+// assertReadStarted checks whether the input was read (the channel is closed by the first Read).
+func assertReadStarted(t *testing.T, reading <-chan struct{}, want bool) {
+	t.Helper()
+	select {
+	case <-reading:
+		assert.True(t, want, "the input was read although the context was already canceled")
+	default:
+		assert.False(t, want, "the input was never read")
+	}
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // A step that fails while the cancel arrives is a failure: the reason is not hidden behind "interrupted".
 func TestExecute_Interrupt_FailedStepWins(t *testing.T) {
@@ -373,6 +410,15 @@ func (g *gate) awaitStarted(t *testing.T, n int) []string {
 	return got
 }
 
+// assertNoStart waits (synctest.Wait) until every goroutine of the bubble is blocked and checks that no
+// step has entered the backend since the last announcement was taken: a start that should not happen
+// cannot hide in a goroutine that has not run yet. Call it inside synctest.Test only.
+func (g *gate) assertNoStart(t *testing.T, msg string) {
+	t.Helper()
+	synctest.Wait()
+	assert.Empty(t, g.started, msg)
+}
+
 // lineWriter is the out of a parallel run: the test can wait for a line while the run goes on.
 type lineWriter struct {
 	mu    sync.Mutex
@@ -476,24 +522,29 @@ func TestExecute_Parallel_InFlightBoundedByWorkers(t *testing.T) {
 		"negative counts as one":   {-5, 3, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			plan := indepPlan(tc.steps)
-			g := newGate(t, plan)
-			out := newLineWriter()
-			done := runAsync(context.Background(), plan, tc.parallelism, g.b, out)
+			synctest.Test(t, func(t *testing.T) {
+				plan := indepPlan(tc.steps)
+				g := newGate(t, plan)
+				out := newLineWriter()
+				done := runAsync(context.Background(), plan, tc.parallelism, g.b, out)
 
-			first := g.awaitStarted(t, tc.want) // W steps enter the backend together, all blocked
-			assert.Equal(t, tc.want, g.b.MaxInFlight(), "the gate holds W calls at once: the bound is reached")
-			if tc.want == 1 {
-				startedAre(t, plan, first, 1)
-			}
-			g.openAll()
-			o := awaitOutcome(t, done)
+				first := g.awaitStarted(t, tc.want) // W steps enter the backend together, all blocked
+				assert.Equal(t, tc.want, g.b.MaxInFlight(), "the gate holds W calls at once: the bound is reached")
+				if tc.want < tc.steps {
+					g.assertNoStart(t, "no step beyond W starts while W are blocked")
+				}
+				if tc.want == 1 {
+					startedAre(t, plan, first, 1)
+				}
+				g.openAll()
+				o := awaitOutcome(t, done)
 
-			require.Nil(t, o.pv)
-			require.NoError(t, o.err)
-			assert.Equal(t, tc.want, g.b.MaxInFlight(), "never more than W calls at once")
-			assert.Equal(t, tc.steps, o.res.Applied)
-			assert.Len(t, g.b.RecordedCalls(), tc.steps)
+				require.Nil(t, o.pv)
+				require.NoError(t, o.err)
+				assert.Equal(t, tc.want, g.b.MaxInFlight(), "never more than W calls at once")
+				assert.Equal(t, tc.steps, o.res.Applied)
+				assert.Len(t, g.b.RecordedCalls(), tc.steps)
+			})
 		})
 	}
 }
@@ -501,32 +552,36 @@ func TestExecute_Parallel_InFlightBoundedByWorkers(t *testing.T) {
 // The steps of one table keep their order: the second step of a table does not start before the first one
 // finished, while the other table goes on; per table the backend sees the steps in plan order.
 func TestExecute_Parallel_SameTableKeepsOrder(t *testing.T) {
-	a, c := tablePathFixture(), otherTable()
-	plan := []change.Change{addColOn(a, "x"), addColOn(c, "y"), addColOn(a, "z"), addColOn(c, "u"), addColOn(a, "v")}
-	g := newGate(t, plan)
-	done := runAsync(context.Background(), plan, 4, g.b, newLineWriter())
+	synctest.Test(t, func(t *testing.T) {
+		a, c := tablePathFixture(), otherTable()
+		plan := []change.Change{addColOn(a, "x"), addColOn(c, "y"), addColOn(a, "z"), addColOn(c, "u"), addColOn(a, "v")}
+		g := newGate(t, plan)
+		done := runAsync(context.Background(), plan, 4, g.b, newLineWriter())
 
-	startedAre(t, plan, g.awaitStarted(t, 2), 1, 2) // only the first step of each table can start, with 4 workers free
-	g.open(plan[1])                                 // table c: its second step starts, table a is still on its first
-	startedAre(t, plan, g.awaitStarted(t, 1), 4)
-	g.open(plan[0])
-	startedAre(t, plan, g.awaitStarted(t, 1), 3)
-	g.openAll()
-	startedAre(t, plan, g.awaitStarted(t, 1), 5)
-	o := awaitOutcome(t, done)
+		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2) // only the first step of each table can start, with 4 workers free
+		g.assertNoStart(t, "the later steps of a table wait for the earlier one")
+		g.open(plan[1]) // table c: its second step starts, table a is still on its first
+		startedAre(t, plan, g.awaitStarted(t, 1), 4)
+		g.assertNoStart(t, "step 5 waits for steps 1 and 3")
+		g.open(plan[0])
+		startedAre(t, plan, g.awaitStarted(t, 1), 3)
+		g.openAll()
+		startedAre(t, plan, g.awaitStarted(t, 1), 5)
+		o := awaitOutcome(t, done)
 
-	require.NoError(t, o.err)
-	assert.Equal(t, 2, g.b.MaxInFlight(), "two chains: never more than two at once, although 4 workers are free")
-	perKey := map[string][]string{}
-	for _, call := range g.b.RecordedCalls() {
-		perKey[call.Key] = append(perKey[call.Key], call.Describe)
-	}
-	wantPerKey := map[string][]string{}
-	for _, ch := range plan {
-		wantPerKey[ch.GroupKey()] = append(wantPerKey[ch.GroupKey()], ch.Describe())
-	}
-	assert.Equal(t, wantPerKey, perKey)
-	assert.Equal(t, []int{1, 2, 3, 4, 5}, o.res.AppliedSteps)
+		require.NoError(t, o.err)
+		assert.Equal(t, 2, g.b.MaxInFlight(), "two chains: never more than two at once, although 4 workers are free")
+		perKey := map[string][]string{}
+		for _, call := range g.b.RecordedCalls() {
+			perKey[call.Key] = append(perKey[call.Key], call.Describe)
+		}
+		wantPerKey := map[string][]string{}
+		for _, ch := range plan {
+			wantPerKey[ch.GroupKey()] = append(wantPerKey[ch.GroupKey()], ch.Describe())
+		}
+		assert.Equal(t, wantPerKey, perKey)
+		assert.Equal(t, []int{1, 2, 3, 4, 5}, o.res.AppliedSteps)
+	})
 }
 
 // plan with two destructive steps behind three steps of two tables.
@@ -539,48 +594,54 @@ func barrierPlan() []change.Change {
 // holds them back); a failed step means no drop is ever started.
 func TestExecute_Parallel_DestructiveAfterBarrier(t *testing.T) {
 	t.Run("all succeed", func(t *testing.T) {
-		plan := barrierPlan()
-		g := newGate(t, plan)
-		out := newLineWriter()
-		done := runAsync(context.Background(), plan, 5, g.b, out)
-		g.open(plan[3]) // the drops do not wait in the backend: only the scheduler can hold them back
-		g.open(plan[4])
+		synctest.Test(t, func(t *testing.T) {
+			plan := barrierPlan()
+			g := newGate(t, plan)
+			out := newLineWriter()
+			done := runAsync(context.Background(), plan, 5, g.b, out)
+			g.open(plan[3]) // the drops do not wait in the backend: only the scheduler can hold them back
+			g.open(plan[4])
 
-		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
-		g.open(plan[0])
-		startedAre(t, plan, g.awaitStarted(t, 1), 3)
-		g.open(plan[1])
-		out.awaitLine(t, "[2/5] applied in") // step 3 is the only one left: a drop that started now started too early
-		g.open(plan[2])
-		startedAre(t, plan, g.awaitStarted(t, 2), 4, 5)
-		o := awaitOutcome(t, done)
+			startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
+			g.open(plan[0])
+			startedAre(t, plan, g.awaitStarted(t, 1), 3)
+			g.open(plan[1])
+			out.awaitLine(t, "[2/5] applied in") // step 3 is the only one left: a drop that started now started too early
+			g.assertNoStart(t, "no drop starts while step 3 runs")
+			g.open(plan[2])
+			startedAre(t, plan, g.awaitStarted(t, 2), 4, 5)
+			o := awaitOutcome(t, done)
 
-		require.NoError(t, o.err)
-		assert.Equal(t, []int{1, 2, 3, 4, 5}, o.res.AppliedSteps)
-		for _, drop := range plan[3:] {
-			assert.GreaterOrEqual(t, g.finishedAtStart[stepKey(drop)], 3, "the drop started after the three other steps had finished")
-		}
+			require.NoError(t, o.err)
+			assert.Equal(t, []int{1, 2, 3, 4, 5}, o.res.AppliedSteps)
+			for _, drop := range plan[3:] {
+				assert.GreaterOrEqual(t, g.finishedAtStart[stepKey(drop)], 3, "the drop started after the three other steps had finished")
+			}
+		})
 	})
 	t.Run("non-destructive step fails", func(t *testing.T) {
-		plan := barrierPlan()
-		g := newGate(t, plan)
-		g.failing(plan[1], errors.New("boom"))
-		out := newLineWriter()
-		done := runAsync(context.Background(), plan, 5, g.b, out)
+		synctest.Test(t, func(t *testing.T) {
+			plan := barrierPlan()
+			g := newGate(t, plan)
+			g.failing(plan[1], errors.New("boom"))
+			out := newLineWriter()
+			done := runAsync(context.Background(), plan, 5, g.b, out)
 
-		g.awaitStarted(t, 2)
-		g.open(plan[1])
-		out.awaitLine(t, "[2/5] failed in")
-		g.openAll()
-		o := awaitOutcome(t, done)
+			g.awaitStarted(t, 2)
+			g.open(plan[1])
+			out.awaitLine(t, "[2/5] failed in")
+			g.openAll()
+			o := awaitOutcome(t, done)
+			g.assertNoStart(t, "neither the third step nor a drop started")
 
-		var applyErr *executor.ApplyError
-		require.ErrorAs(t, o.err, &applyErr)
-		assert.Len(t, g.b.RecordedCalls(), 2, "neither the third step nor a drop started")
-		assert.Equal(t, executor.Result{
-			Total: 5, Applied: 1, Skipped: 3, AppliedSteps: []int{1},
-			Failures: []executor.Failure{{Step: 2, Change: plan[1], Err: errors.New("boom")}},
-		}, o.res)
+			var applyErr *executor.ApplyError
+			require.ErrorAs(t, o.err, &applyErr)
+			assert.Len(t, g.b.RecordedCalls(), 2, "neither the third step nor a drop started")
+			assert.Equal(t, executor.Result{
+				Total: 5, Applied: 1, Skipped: 3, AppliedSteps: []int{1},
+				Failures: []executor.Failure{{Step: 2, Change: plan[1], Err: errors.New("boom")}},
+			}, o.res)
+		})
 	})
 }
 
@@ -588,48 +649,52 @@ func TestExecute_Parallel_DestructiveAfterBarrier(t *testing.T) {
 // was waiting for a free worker never starts. A step that waits for the failed one (same table) never starts.
 func TestExecute_Parallel_FailureStopsNewStarts(t *testing.T) {
 	t.Run("independent steps", func(t *testing.T) {
-		plan := indepPlan(4)
-		g := newGate(t, plan)
-		g.failing(plan[1], errors.New("boom"))
-		out := newLineWriter()
-		done := runAsync(context.Background(), plan, 3, g.b, out)
+		synctest.Test(t, func(t *testing.T) {
+			plan := indepPlan(4)
+			g := newGate(t, plan)
+			g.failing(plan[1], errors.New("boom"))
+			out := newLineWriter()
+			done := runAsync(context.Background(), plan, 3, g.b, out)
 
-		startedAre(t, plan, g.awaitStarted(t, 3), 1, 2, 3)
-		g.open(plan[1]) // step 2 fails while 1 and 3 still run: a worker is free, step 4 is ready
-		out.awaitLine(t, "[2/4] failed in")
-		g.open(plan[0])
-		g.open(plan[2])
-		o := awaitOutcome(t, done)
+			startedAre(t, plan, g.awaitStarted(t, 3), 1, 2, 3)
+			g.open(plan[1]) // step 2 fails while 1 and 3 still run: a worker is free, step 4 is ready
+			out.awaitLine(t, "[2/4] failed in")
+			g.open(plan[0])
+			g.open(plan[2])
+			o := awaitOutcome(t, done)
 
-		require.Nil(t, o.pv)
-		var applyErr *executor.ApplyError
-		require.ErrorAs(t, o.err, &applyErr)
-		assert.Same(t, plan[1], applyErr.Change)
-		assert.Len(t, g.b.RecordedCalls(), 3, "step 4 never starts")
-		assert.Equal(t, []int{1, 3}, o.res.AppliedSteps, "the steps that were running finish and count")
-		require.Len(t, o.res.Failures, 1)
-		assert.Equal(t, 2, o.res.Failures[0].Step)
-		assert.Equal(t, 1, o.res.Skipped)
-		assert.Empty(t, o.res.Aborted)
+			require.Nil(t, o.pv)
+			var applyErr *executor.ApplyError
+			require.ErrorAs(t, o.err, &applyErr)
+			assert.Same(t, plan[1], applyErr.Change)
+			assert.Len(t, g.b.RecordedCalls(), 3, "step 4 never starts")
+			assert.Equal(t, []int{1, 3}, o.res.AppliedSteps, "the steps that were running finish and count")
+			require.Len(t, o.res.Failures, 1)
+			assert.Equal(t, 2, o.res.Failures[0].Step)
+			assert.Equal(t, 1, o.res.Skipped)
+			assert.Empty(t, o.res.Aborted)
+		})
 	})
 	t.Run("dependent of the failed step", func(t *testing.T) {
-		a, c := tablePathFixture(), otherTable()
-		plan := []change.Change{addColOn(a, "x"), addColOn(c, "y"), addColOn(a, "z")}
-		g := newGate(t, plan)
-		g.failing(plan[0], errors.New("boom"))
-		out := newLineWriter()
-		done := runAsync(context.Background(), plan, 2, g.b, out)
+		synctest.Test(t, func(t *testing.T) {
+			a, c := tablePathFixture(), otherTable()
+			plan := []change.Change{addColOn(a, "x"), addColOn(c, "y"), addColOn(a, "z")}
+			g := newGate(t, plan)
+			g.failing(plan[0], errors.New("boom"))
+			out := newLineWriter()
+			done := runAsync(context.Background(), plan, 2, g.b, out)
 
-		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
-		g.open(plan[0])
-		out.awaitLine(t, "[1/3] failed in")
-		g.openAll()
-		o := awaitOutcome(t, done)
+			startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
+			g.open(plan[0])
+			out.awaitLine(t, "[1/3] failed in")
+			g.openAll()
+			o := awaitOutcome(t, done)
 
-		require.Error(t, o.err)
-		assert.Len(t, g.b.RecordedCalls(), 2, "the second step of the failed table never starts")
-		assert.Equal(t, []int{2}, o.res.AppliedSteps)
-		assert.Equal(t, 1, o.res.Skipped)
+			require.Error(t, o.err)
+			assert.Len(t, g.b.RecordedCalls(), 2, "the second step of the failed table never starts")
+			assert.Equal(t, []int{2}, o.res.AppliedSteps)
+			assert.Equal(t, 1, o.res.Skipped)
+		})
 	})
 }
 
@@ -637,41 +702,43 @@ func TestExecute_Parallel_FailureStopsNewStarts(t *testing.T) {
 // number, every failure is there, the error is the one of the lowest failed step, and the lines of the
 // steps come in the order they finished with the number of the step in the plan.
 func TestExecute_Parallel_ReverseCompletion_SortedResultAndLines(t *testing.T) {
-	plan := indepPlan(4)
-	g := newGate(t, plan)
-	boom2, boom4 := errors.New("boom 2"), errors.New("boom 4")
-	g.failing(plan[1], boom2)
-	g.failing(plan[3], boom4)
-	out := newLineWriter()
-	done := runAsync(context.Background(), plan, 4, g.b, out)
+	synctest.Test(t, func(t *testing.T) {
+		plan := indepPlan(4)
+		g := newGate(t, plan)
+		boom2, boom4 := errors.New("boom 2"), errors.New("boom 4")
+		g.failing(plan[1], boom2)
+		g.failing(plan[3], boom4)
+		out := newLineWriter()
+		done := runAsync(context.Background(), plan, 4, g.b, out)
 
-	g.awaitStarted(t, 4)
-	for _, step := range []int{4, 2, 3, 1} { // finish one at a time, the next one only after the line of the previous
-		g.open(plan[step-1])
-		out.awaitLine(t, fmt.Sprintf("[%d/4]", step))
-	}
-	o := awaitOutcome(t, done)
-
-	var applyErr *executor.ApplyError
-	require.ErrorAs(t, o.err, &applyErr)
-	assert.Same(t, plan[1], applyErr.Change, "the error is the one of the lowest failed step")
-	assert.ErrorIs(t, o.err, boom2)
-	assert.Equal(t, executor.Result{
-		Total: 4, Applied: 2, Skipped: 0, AppliedSteps: []int{1, 3},
-		Failures: []executor.Failure{{Step: 2, Change: plan[1], Err: boom2}, {Step: 4, Change: plan[3], Err: boom4}},
-	}, o.res)
-
-	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	require.Len(t, lines, 5)
-	assert.Equal(t, "Running up to 4 steps at a time; each line is printed when its step finishes, so the order can differ from the plan.", lines[0])
-	for i, step := range []int{4, 2, 3, 1} {
-		verb := "applied"
-		if step%2 == 0 {
-			verb = "failed"
+		g.awaitStarted(t, 4)
+		for _, step := range []int{4, 2, 3, 1} { // finish one at a time, the next one only after the line of the previous
+			g.open(plan[step-1])
+			out.awaitLine(t, fmt.Sprintf("[%d/4]", step))
 		}
-		assert.Equal(t, fmt.Sprintf("  [%d/4] %s in 0ms: %s - %s", step, verb, plan[step-1].ObjectName(), plan[step-1].Describe()), lines[i+1])
-	}
-	assert.Equal(t, 2, strings.Count(out.String(), "failed in"), "one failed line per failed step")
+		o := awaitOutcome(t, done)
+
+		var applyErr *executor.ApplyError
+		require.ErrorAs(t, o.err, &applyErr)
+		assert.Same(t, plan[1], applyErr.Change, "the error is the one of the lowest failed step")
+		assert.ErrorIs(t, o.err, boom2)
+		assert.Equal(t, executor.Result{
+			Total: 4, Applied: 2, Skipped: 0, AppliedSteps: []int{1, 3},
+			Failures: []executor.Failure{{Step: 2, Change: plan[1], Err: boom2}, {Step: 4, Change: plan[3], Err: boom4}},
+		}, o.res)
+
+		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		require.Len(t, lines, 5)
+		assert.Equal(t, "Running up to 4 steps at a time; each line is printed when its step finishes, so the order can differ from the plan.", lines[0])
+		for i, step := range []int{4, 2, 3, 1} {
+			verb := "applied"
+			if step%2 == 0 {
+				verb = "failed"
+			}
+			assert.Equal(t, fmt.Sprintf("  [%d/4] %s in 0ms: %s - %s", step, verb, plan[step-1].ObjectName(), plan[step-1].Describe()), lines[i+1])
+		}
+		assert.Equal(t, 2, strings.Count(out.String(), "failed in"), "one failed line per failed step")
+	})
 }
 
 // A panic in the backend of a worker is not lost and does not kill the process: the steps that were running
@@ -679,60 +746,66 @@ func TestExecute_Parallel_ReverseCompletion_SortedResultAndLines(t *testing.T) {
 // With one worker the step runs in that goroutine and the panic goes up as it is.
 func TestExecute_Parallel_WorkerPanicIsRaisedInCaller(t *testing.T) {
 	t.Run("two workers", func(t *testing.T) {
-		plan := indepPlan(2) // two steps only: no third step whose start would depend on which outcome comes first
-		g := newGate(t, plan)
-		g.panicking(plan[1], "kaboom")
-		out := newLineWriter()
-		done := runAsync(context.Background(), plan, 2, g.b, out)
+		synctest.Test(t, func(t *testing.T) {
+			plan := indepPlan(2) // two steps only: no third step whose start would depend on which outcome comes first
+			g := newGate(t, plan)
+			g.panicking(plan[1], "kaboom")
+			out := newLineWriter()
+			done := runAsync(context.Background(), plan, 2, g.b, out)
 
-		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
-		g.open(plan[1]) // the worker of step 2 panics while step 1 runs
-		g.open(plan[0])
-		o := awaitOutcome(t, done)
+			startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
+			g.open(plan[1]) // the worker of step 2 panics while step 1 runs
+			g.open(plan[0])
+			o := awaitOutcome(t, done)
 
-		sp, ok := o.pv.(*executor.StepPanic)
-		require.True(t, ok, "the panic is a *StepPanic: %T", o.pv)
-		assert.Equal(t, 2, sp.Step)
-		assert.Equal(t, "kaboom", sp.Value)
-		assert.Contains(t, out.String(), "[1/2] applied in", "the step that was running finished and printed")
-		// Mutations caught: the stack not captured in the worker (empty or of the caller), Error() without the
-		// value or the stack, the value converted to a string.
-		assert.Contains(t, string(sp.Stack), "(*gate).hook", "the stack is the worker's, with the panicking function")
-		assert.Contains(t, sp.Error(), "step 2 panicked: kaboom")
-		assert.Contains(t, sp.Error(), "(*gate).hook", "Error() carries the stack")
-		var viaAs *executor.StepPanic
-		assert.True(t, errors.As(error(sp), &viaAs))
-		assert.NoError(t, sp.Unwrap(), "a string value has nothing to unwrap")
+			sp, ok := o.pv.(*executor.StepPanic)
+			require.True(t, ok, "the panic is a *StepPanic: %T", o.pv)
+			assert.Equal(t, 2, sp.Step)
+			assert.Equal(t, "kaboom", sp.Value)
+			assert.Contains(t, out.String(), "[1/2] applied in", "the step that was running finished and printed")
+			// Mutations caught: the stack not captured in the worker (empty or of the caller), Error() without the
+			// value or the stack, the value converted to a string.
+			assert.Contains(t, string(sp.Stack), "(*gate).hook", "the stack is the worker's, with the panicking function")
+			assert.Contains(t, sp.Error(), "step 2 panicked: kaboom")
+			assert.Contains(t, sp.Error(), "(*gate).hook", "Error() carries the stack")
+			var viaAs *executor.StepPanic
+			assert.True(t, errors.As(error(sp), &viaAs))
+			assert.NoError(t, sp.Unwrap(), "a string value has nothing to unwrap")
+		})
 	})
 	t.Run("error value is unwrapped", func(t *testing.T) {
-		boom := errors.New("boom")
-		plan := indepPlan(2)
-		g := newGate(t, plan)
-		g.panicking(plan[1], boom)
-		done := runAsync(context.Background(), plan, 2, g.b, newLineWriter())
+		synctest.Test(t, func(t *testing.T) {
+			boom := errors.New("boom")
+			plan := indepPlan(2)
+			g := newGate(t, plan)
+			g.panicking(plan[1], boom)
+			done := runAsync(context.Background(), plan, 2, g.b, newLineWriter())
 
-		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
-		g.open(plan[1])
-		g.open(plan[0])
-		o := awaitOutcome(t, done)
+			startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
+			g.open(plan[1])
+			g.open(plan[0])
+			o := awaitOutcome(t, done)
 
-		sp, ok := o.pv.(*executor.StepPanic)
-		require.True(t, ok, "%T", o.pv)
-		assert.Same(t, boom, sp.Value, "the original value, not its text")
-		assert.ErrorIs(t, sp, boom)
-		assert.Contains(t, sp.Error(), "boom")
+			sp, ok := o.pv.(*executor.StepPanic)
+			require.True(t, ok, "%T", o.pv)
+			assert.Same(t, boom, sp.Value, "the original value, not its text")
+			assert.ErrorIs(t, sp, boom)
+			assert.Contains(t, sp.Error(), "boom")
+		})
 	})
 	t.Run("one worker", func(t *testing.T) {
-		plan := indepPlan(2)
-		g := newGate(t, plan)
-		g.panicking(plan[0], "kaboom")
-		g.openAll()
-		var got any
-		func() {
-			defer func() { got = recover() }()
-			_, _ = executor.Execute(context.Background(), plan, g.b, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 1}, strings.NewReader(""), io.Discard)
-		}()
-		assert.Equal(t, "kaboom", got, "as before: the value of the panic, not wrapped")
+		synctest.Test(t, func(t *testing.T) {
+			plan := indepPlan(2)
+			g := newGate(t, plan)
+			g.panicking(plan[0], "kaboom")
+			g.openAll()
+			var got any
+			func() {
+				defer func() { got = recover() }()
+				_, _ = executor.Execute(context.Background(), plan, g.b, executor.ExecOpts{AutoApprove: true, Now: frozenNow, Parallelism: 1}, strings.NewReader(""), io.Discard)
+			}()
+			assert.Equal(t, "kaboom", got, "as before: the value of the panic, not wrapped")
+		})
 	})
 }
 
@@ -751,58 +824,66 @@ func TestExecute_Parallel_Interrupt(t *testing.T) {
 		return cancel, plan, g, out, done
 	}
 	t.Run("only the cancel", func(t *testing.T) {
-		cancel, plan, g, _, done := setup(t, 4, 2)
-		cancel()
-		g.openAll()
-		o := awaitOutcome(t, done)
+		synctest.Test(t, func(t *testing.T) {
+			cancel, plan, g, _, done := setup(t, 4, 2)
+			cancel()
+			g.openAll()
+			o := awaitOutcome(t, done)
 
-		require.ErrorIs(t, o.err, executor.ErrInterrupted)
-		assert.Equal(t, executor.Result{Total: 4, Applied: 2, Skipped: 2, AppliedSteps: []int{1, 2}, Aborted: executor.AbortInterrupted}, o.res)
-		assert.Len(t, g.b.RecordedCalls(), 2)
-		for _, ch := range plan[:2] {
-			assert.NoError(t, g.ctxErr[stepKey(ch)], "a running step does not see the cancel")
-		}
+			require.ErrorIs(t, o.err, executor.ErrInterrupted)
+			assert.Equal(t, executor.Result{Total: 4, Applied: 2, Skipped: 2, AppliedSteps: []int{1, 2}, Aborted: executor.AbortInterrupted}, o.res)
+			assert.Len(t, g.b.RecordedCalls(), 2)
+			for _, ch := range plan[:2] {
+				assert.NoError(t, g.ctxErr[stepKey(ch)], "a running step does not see the cancel")
+			}
+		})
 	})
 	t.Run("cancel then a running step fails", func(t *testing.T) {
-		cancel, plan, g, out, done := setup(t, 4, 2)
-		g.failing(plan[1], errors.New("boom"))
-		cancel()
-		g.open(plan[0]) // the scheduler sees the cancel when it wants to start step 3
-		out.awaitLine(t, "[1/4] applied in")
-		g.open(plan[1])
-		o := awaitOutcome(t, done)
+		synctest.Test(t, func(t *testing.T) {
+			cancel, plan, g, out, done := setup(t, 4, 2)
+			g.failing(plan[1], errors.New("boom"))
+			cancel()
+			g.open(plan[0]) // the scheduler sees the cancel when it wants to start step 3
+			out.awaitLine(t, "[1/4] applied in")
+			g.open(plan[1])
+			o := awaitOutcome(t, done)
 
-		var applyErr *executor.ApplyError
-		require.ErrorAs(t, o.err, &applyErr)
-		assert.NotErrorIs(t, o.err, executor.ErrInterrupted)
-		assert.Equal(t, executor.AbortInterrupted, o.res.Aborted, "interrupted and failed at the same time: both are in the result")
-		require.Len(t, o.res.Failures, 1)
-		assert.Equal(t, 2, o.res.Failures[0].Step)
-		assert.Equal(t, []int{1}, o.res.AppliedSteps)
-		assert.Equal(t, 2, o.res.Skipped)
+			var applyErr *executor.ApplyError
+			require.ErrorAs(t, o.err, &applyErr)
+			assert.NotErrorIs(t, o.err, executor.ErrInterrupted)
+			assert.Equal(t, executor.AbortInterrupted, o.res.Aborted, "interrupted and failed at the same time: both are in the result")
+			require.Len(t, o.res.Failures, 1)
+			assert.Equal(t, 2, o.res.Failures[0].Step)
+			assert.Equal(t, []int{1}, o.res.AppliedSteps)
+			assert.Equal(t, 2, o.res.Skipped)
+		})
 	})
 	t.Run("a failure first, then the cancel", func(t *testing.T) {
-		cancel, plan, g, out, done := setup(t, 4, 2)
-		g.failing(plan[1], errors.New("boom"))
-		g.open(plan[1])
-		out.awaitLine(t, "[2/4] failed in")
-		cancel()
-		g.open(plan[0])
-		o := awaitOutcome(t, done)
+		synctest.Test(t, func(t *testing.T) {
+			cancel, plan, g, out, done := setup(t, 4, 2)
+			g.failing(plan[1], errors.New("boom"))
+			g.open(plan[1])
+			out.awaitLine(t, "[2/4] failed in")
+			cancel()
+			g.open(plan[0])
+			o := awaitOutcome(t, done)
 
-		require.Error(t, o.err)
-		assert.NotErrorIs(t, o.err, executor.ErrInterrupted)
-		assert.Empty(t, o.res.Aborted, "the failure stopped the run, the cancel did not")
-		assert.Len(t, o.res.Failures, 1)
-		assert.Equal(t, []int{1}, o.res.AppliedSteps)
+			require.Error(t, o.err)
+			assert.NotErrorIs(t, o.err, executor.ErrInterrupted)
+			assert.Empty(t, o.res.Aborted, "the failure stopped the run, the cancel did not")
+			assert.Len(t, o.res.Failures, 1)
+			assert.Equal(t, []int{1}, o.res.AppliedSteps)
+		})
 	})
 	t.Run("every step already started", func(t *testing.T) {
-		cancel, _, g, _, done := setup(t, 2, 2)
-		cancel()
-		g.openAll()
-		o := awaitOutcome(t, done)
+		synctest.Test(t, func(t *testing.T) {
+			cancel, _, g, _, done := setup(t, 2, 2)
+			cancel()
+			g.openAll()
+			o := awaitOutcome(t, done)
 
-		require.NoError(t, o.err)
-		assert.Equal(t, executor.Result{Total: 2, Applied: 2, AppliedSteps: []int{1, 2}}, o.res)
+			require.NoError(t, o.err)
+			assert.Equal(t, executor.Result{Total: 2, Applied: 2, AppliedSteps: []int{1, 2}}, o.res)
+		})
 	})
 }

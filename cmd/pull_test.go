@@ -101,8 +101,9 @@ func TestPull_ForceOverwrites(t *testing.T) {
 	})
 	useBackend(t, mock)
 
-	_, err := executeCmd("pull", "-t", "dev", "--force")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--force")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 
 	content, readErr := os.ReadFile(filepath.Join(dir, "orders.yml"))
 	require.NoError(t, readErr)
@@ -118,8 +119,9 @@ func TestPull_EmptySchema(t *testing.T) {
 	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}, []*backend.LiveTable{})
 	useBackend(t, mock)
 
-	_, err := executeCmd("pull", "-t", "dev")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 
 	tablesDir := filepath.Join(tmpDir, "tables")
 	entries, readErr := os.ReadDir(tablesDir)
@@ -146,8 +148,9 @@ func TestPull_GeneratedYAMLFields(t *testing.T) {
 	})
 	useBackend(t, mock)
 
-	_, err := executeCmd("pull", "-t", "dev", "--tblproperties", "delta.autoOptimize.*")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "delta.autoOptimize.*")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 
 	content, readErr := os.ReadFile(filepath.Join(tmpDir, "tables", "silver", "orders.yml"))
 	require.NoError(t, readErr)
@@ -192,8 +195,9 @@ func pullStrictFixture(t *testing.T) *backendtest.MockUCBackend {
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: litSilver}, strictFixtureTables())
 	useBackend(t, mock)
-	_, err := executeCmd("pull", "-t", "dev", "--tblproperties", "delta.autoOptimize.*")
+	_, stderr, err := executeCmdSplit("pull", "-t", "dev", "--tblproperties", "delta.autoOptimize.*")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 	return mock
 }
 
@@ -263,8 +267,11 @@ func TestPull_Lifecycle_ValidateAfterPull(t *testing.T) {
 	setupTestProject(t)
 	pullStrictFixture(t)
 
-	out, err := executeCmd("validate")
-	require.NoError(t, err, out)
+	stdout, stderr, err := executeCmdSplit("validate")
+	require.NoError(t, err, stdout)
+	assert.Equal(t, 0, codeOf(err))
+	assert.Equal(t, "✓ all local checks passed\n", stdout)
+	assert.Empty(t, stderr)
 }
 
 // eachFlag calls fn for every flag (local and persistent) of c and all its subcommands.

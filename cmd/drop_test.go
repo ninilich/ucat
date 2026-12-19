@@ -74,8 +74,12 @@ func TestDrop_ApplyError(t *testing.T) {
 	mock.SetApplyError(errors.New("table not found"))
 	useBackend(t, mock)
 
-	_, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.Error(t, err, "ApplyChange error must propagate to the caller")
+	assert.Equal(t, 1, codeOf(err))
+	assert.EqualError(t, err, "drop `dev`.`silver`.`orders`: table not found")
+	assert.Empty(t, stdout, "nothing is reported as dropped")
+	assert.Equal(t, "Error: drop `dev`.`silver`.`orders`: table not found\n", stderr)
 }
 
 // --auto-approve is bound to apply and drop only.

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ninilich/ucat/internal/backend"
@@ -108,39 +109,44 @@ func (r *reverseOrderBackend) ListTables(ctx context.Context, schema backend.Sch
 // is done concurrently. Deterministic: ListTables calls meet at a barrier that is
 // released only when all 3 are in flight simultaneously (no wall-clock assertions).
 func TestPipeline_ParallelSchemaFetch(t *testing.T) {
-	setupMultiSchemaProject(t)
+	synctest.Test(t, func(t *testing.T) {
+		setupMultiSchemaProject(t)
 
-	bb := &barrierBackend{want: 3, timeout: 5 * time.Second, release: make(chan struct{})}
-	for _, s := range []string{litSilver, litGold, litBronze} {
-		bb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
-	}
+		bb := &barrierBackend{want: 3, timeout: 5 * time.Second, release: make(chan struct{})}
+		for _, s := range []string{litSilver, litGold, litBronze} {
+			bb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
+		}
 
-	useBackend(t, bb)
+		useBackend(t, bb)
 
-	out, err := executeCmd("plan", "-t", "dev")
-	require.NoError(t, err, "plan must succeed (barrier not satisfied means sequential fetching): %s", out)
+		out, err := executeCmd("plan", "-t", "dev")
+		require.NoError(t, err, "plan must succeed (barrier not satisfied means sequential fetching): %s", out)
 
-	assert.EqualValues(t, 3, bb.maxInflight.Load(), "all 3 schemas must be fetched concurrently")
-	assert.Equal(t, map[string]bool{litSilver: true, litGold: true, litBronze: true}, bb.fetched,
-		"all 3 schemas must be fetched")
+		assert.EqualValues(t, 3, bb.maxInflight.Load(), "all 3 schemas must be fetched concurrently")
+		assert.Equal(t, map[string]bool{litSilver: true, litGold: true, litBronze: true}, bb.fetched,
+			"all 3 schemas must be fetched")
+	})
 }
 
 // TestPipeline_ParallelSchemaFetch_BarrierFailsWhenSequential guards the barrier
 // itself: with a want that can never be reached, the call must fail via the timeout
 // path with a clear message rather than hang.
 func TestPipeline_ParallelSchemaFetch_BarrierFailsWhenSequential(t *testing.T) {
-	setupMultiSchemaProject(t)
+	synctest.Test(t, func(t *testing.T) {
+		setupMultiSchemaProject(t)
 
-	bb := &barrierBackend{want: 4, timeout: 100 * time.Millisecond, release: make(chan struct{})}
-	for _, s := range []string{litSilver, litGold, litBronze} {
-		bb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
-	}
+		bb := &barrierBackend{want: 4, timeout: 100 * time.Millisecond, release: make(chan struct{})}
+		for _, s := range []string{litSilver, litGold, litBronze} {
+			bb.SetFixture(backend.SchemaRef{UCCatalog: litDev, UCSchema: s}, []*backend.LiveTable{})
+		}
 
-	useBackend(t, bb)
+		useBackend(t, bb)
 
-	_, err := executeCmd("plan", "-t", "dev")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "barrier timeout")
+		stdout, _, err := executeCmdSplit("plan", "-t", "dev")
+		require.Error(t, err)
+		assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
+		assert.Contains(t, err.Error(), "barrier timeout")
+	})
 }
 
 // TestPipeline_ParallelSchemaFetch_ThreeSchemasAllFetched verifies that parallel
@@ -171,9 +177,9 @@ func TestPipeline_ParallelSchemaFetch_ThreeSchemasAllFetched(t *testing.T) {
 		"plan output must not contain errors when all schemas match; got: %q", out)
 }
 
-// TestPipeline_SchemaFetchError_Propagated verifies that a ListTables error for one
-// schema propagates correctly and plan returns an error.
-func TestPipeline_SchemaFetchError_Propagated(t *testing.T) {
+// TestPipeline_SchemaWithoutFixture_PlansCreate: a schema the mock has no fixture for is listed as empty,
+// so plan succeeds and creates its table (a failing ListTables is covered in command_output_test.go).
+func TestPipeline_SchemaWithoutFixture_PlansCreate(t *testing.T) {
 	setupMultiSchemaProject(t)
 
 	fb := &backendtest.MockUCBackend{}
@@ -182,11 +188,16 @@ func TestPipeline_SchemaFetchError_Propagated(t *testing.T) {
 
 	useBackend(t, fb)
 
-	_, err := executeCmd("plan", "-t", "dev")
-	// gold schema has no fixture → returns empty list (not an error in mock)
-	// This test verifies plan still succeeds (tables in gold will be created)
-	// A real error injection test would require a custom ListTables that returns error.
+	stdout, stderr, err := executeCmdSplit("plan", "-t", "dev")
+	// gold schema has no fixture: the mock lists it as empty (not an error), so its table is created.
+	// A failing ListTables is covered in command_output_test.go.
 	require.NoError(t, err, "plan must handle missing fixture gracefully (empty schema)")
+	assert.Equal(t, 0, codeOf(err))
+	assert.Empty(t, stderr)
+	assert.Equal(t, "  `dev`.`bronze`.`events`\n    + create table `dev`.`bronze`.`events` (1 column)\n\n"+
+		"  `dev`.`gold`.`events`\n    + create table `dev`.`gold`.`events` (1 column)\n\n"+
+		"  `dev`.`silver`.`events`\n    + create table `dev`.`silver`.`events` (1 column)\n\n"+
+		"Plan: 3 to add, 0 to change, 0 to destroy.\n", stdout)
 }
 
 // --- deterministic change/warning order across schemas ---

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestChangeSQL_goldenCreateAndAlterVariants(t *testing.T) {
+func TestChangeSQL_ExactCreateAndAlterVariants(t *testing.T) {
 	p := change.TablePath{Catalog: litCat, Schema: litSch, Name: "tbl"}
 	no := false
 	yes := true

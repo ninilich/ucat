@@ -106,8 +106,9 @@ func TestValidateLive_LocalErrorPreventsLive(t *testing.T) {
 	mlb := newSpy(nil)
 	useBackend(t, mlb)
 
-	_, err := executeCmd("validate", "-t", "dev")
+	stdout, _, err := executeCmdSplit("validate", "-t", "dev")
 	require.Error(t, err)
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Equal(t, 0, mlb.listCalls, "ListTables should not be called when local validation fails")
 }
 
@@ -134,8 +135,11 @@ func TestValidateLocal_RenameFromUndefinedTable(t *testing.T) {
 	addTableFile(t, tmpDir, "silver", "b",
 		"name: b\nschema: silver\nrename_from: a\ncolumns:\n  - name: id\n    type: BIGINT\n")
 
-	_, err := executeCmd("validate")
+	stdout, stderr, err := executeCmdSplit("validate")
 	require.NoError(t, err)
+	assert.Equal(t, 0, codeOf(err), "rename_from to a table that is not defined is not an error")
+	assert.Equal(t, "✓ all local checks passed\n", stdout)
+	assert.Empty(t, stderr)
 }
 
 // TestValidate_MissingTarget_NoAbsolutePath: a read error shows the project-relative

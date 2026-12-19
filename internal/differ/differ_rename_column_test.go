@@ -205,7 +205,7 @@ func TestLifecycle_createRenameColumnReplanEmpty(t *testing.T) {
 
 // --- S: SQL of existing Change types is unchanged ---
 
-func TestChangeSQL_golden(t *testing.T) {
+func TestChangeSQL_ExactDiffer(t *testing.T) {
 	p := change.TablePath{Catalog: "cat", Schema: "sch", Name: "tbl"}
 	cases := []struct {
 		name string

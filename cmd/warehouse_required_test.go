@@ -34,8 +34,9 @@ func TestDrop_NoWarehouse_Fails(t *testing.T) {
 	mock := &backendtest.MockUCBackend{}
 	useBackend(t, mock)
 
-	_, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+	stdout, _, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.Error(t, err)
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Equal(t, "drop requires a SQL warehouse: set workspace.warehouse_id in targets/dev.yml (or ucat.yml), or DATABRICKS_WAREHOUSE_ID", err.Error())
 	assert.Equal(t, 1, codeOf(err))
 	assert.Zero(t, countApplied(mock))
@@ -48,8 +49,9 @@ func TestDrop_NoWarehouse_OtherChecksComeFirst(t *testing.T) {
 	t.Setenv("DATABRICKS_WAREHOUSE_ID", "")
 	useBackend(t, &backendtest.MockUCBackend{})
 
-	_, err := executeCmd("drop", "-t", "dev", "--schema", "nope", "--table", "orders", "--auto-approve")
+	stdout, _, err := executeCmdSplit("drop", "-t", "dev", "--schema", "nope", "--table", "orders", "--auto-approve")
 	require.Error(t, err)
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Contains(t, err.Error(), `unknown schema "nope"`)
 	assert.NotContains(t, err.Error(), "SQL warehouse")
 
@@ -66,8 +68,9 @@ func TestDrop_WarehouseFromEnv_Works(t *testing.T) {
 	mock := ordersMock()
 	useBackend(t, mock)
 
-	_, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+	_, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 	assert.Equal(t, 1, countApplied(mock))
 }
 
@@ -133,8 +136,9 @@ func TestApply_NoWarehouse_DestructivePlanSameError(t *testing.T) {
 func TestApply_NoWarehouse_MessageUsesRealTargetName(t *testing.T) {
 	dir, _ := noWarehouseProject(t)
 	writeFile(t, filepath.Join(dir, "targets", "prod.yml"), noWarehouseTarget)
-	_, err := executeCmd("apply", "-t", "prod", "--auto-approve")
+	stdout, _, err := executeCmdSplit("apply", "-t", "prod", "--auto-approve")
 	require.Error(t, err)
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Equal(t, "apply requires a SQL warehouse: set workspace.warehouse_id in targets/prod.yml (or ucat.yml), or DATABRICKS_WAREHOUSE_ID", err.Error())
 }
 

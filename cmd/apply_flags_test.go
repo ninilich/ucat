@@ -26,8 +26,9 @@ func TestApply_RemovedFlags_UnknownFlag(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := executeCmd(args...)
+			stdout, _, err := executeCmdSplit(args...)
 			require.Error(t, err)
+			assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 			assert.Contains(t, err.Error(), "unknown flag")
 		})
 	}
@@ -61,8 +62,9 @@ func TestApply_ParallelismFlag_Validation(t *testing.T) {
 	t.Run("empty plan", func(t *testing.T) {
 		setupPlanProject(t)
 		spy := useSpy(t, newSpy(upToDateMock()))
-		_, err := executeCmd("apply", "-t", litDev, argParallelism, "0")
+		stdout, _, err := executeCmdSplit("apply", "-t", litDev, argParallelism, "0")
 		require.EqualError(t, err, "--parallelism must be a whole number of 1 or more (got 0)")
+		assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 		spy.assertUntouched(t)
 	})
 	t.Run("not a whole number", func(t *testing.T) {
@@ -70,8 +72,9 @@ func TestApply_ParallelismFlag_Validation(t *testing.T) {
 			t.Run(v, func(t *testing.T) {
 				setupPlanProject(t)
 				spy := useSpy(t, newSpy(nil))
-				_, err := executeCmd("apply", "-t", litDev, argParallelism, v)
+				stdout, _, err := executeCmdSplit("apply", "-t", litDev, argParallelism, v)
 				require.Error(t, err, v)
+				assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 				assert.Contains(t, err.Error(), fmt.Sprintf(`invalid argument %q for "--parallelism" flag`, v))
 				assert.Equal(t, 1, codeOf(err))
 				spy.assertUntouched(t)

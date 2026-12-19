@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ninilich/ucat/internal/config"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -106,7 +107,8 @@ func TestColumnTypes_DepthLimit(t *testing.T) {
 	for _, typ := range []string{
 		strings.Repeat("MAP<STRING,", 101) + "INT" + strings.Repeat(">", 101),
 		strings.Repeat("STRUCT<a:", 101) + "INT" + strings.Repeat(">", 101),
-		strings.Repeat("ARRAY<", 101), // malformed as well: the depth is reported first
+		strings.Repeat("ARRAY<", 101),                                        // malformed as well: the depth is reported first
+		strings.Repeat("ARRAY<", 101) + "BIG INT" + strings.Repeat(">", 101), // whitespace inside a word: the depth wins over that problem
 	} {
 		assert.Contains(t, config.ColumnTypeError(typ), "nesting is deeper than 100 levels", typ[:20])
 	}
@@ -124,6 +126,9 @@ func TestColumnTypes_DepthLimit_MessageCutAt80Characters(t *testing.T) {
 // levels makes the intact type many times slower.
 // Each time is measured in batches well above the clock step, and the fastest of a few is kept.
 func TestColumnTypes_DepthLimit_HugeTypeRejectedFast(t *testing.T) {
+	if testenv.RaceEnabled {
+		t.Skip("timing ratio: the race detector slows the two paths unevenly")
+	}
 	const (
 		huge     = 2_000_000
 		batches  = 3

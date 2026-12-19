@@ -5,7 +5,7 @@ package config_test
 //
 // Regenerate the golden files after an intended change:
 //
-//	go test ./internal/config -run 'TestValidateLocal_Golden|TestValidateLocal_Order' -update
+//	UCAT_UPDATE_GOLDEN=1 go test ./internal/config -run 'TestValidateLocal_Golden|TestValidateLocal_Order'
 //
 // Coverage map (check number in validator.go / docs/contributing/architecture.md -> fixture id in checkFixtures):
 //
@@ -28,32 +28,22 @@ package config_test
 // (noted in the golden file, which fixes the full output of each fixture).
 
 import (
-	"flag"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
-
-// assertGolden compares got with testdata/<name>; with -update it rewrites the file.
+// assertGolden compares got with testdata/<name>; UCAT_UPDATE_GOLDEN=1 rewrites the file.
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", name)
-	if *update {
-		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
-		return
-	}
-	want, err := os.ReadFile(path)
-	require.NoError(t, err, "missing golden file; run with -update")
-	assert.Equal(t, string(want), got, "golden mismatch for %s (run with -update if the change is intended)", name)
+	testenv.AssertGolden(t, filepath.Join("testdata", name), got)
 }
 
 func sevName(s diag.Severity) string {
@@ -150,7 +140,7 @@ func checkFixtures() []checkFixture {
 }
 
 // TestValidateLocal_GoldenPerCheck pins the output of one minimal fixture per check.
-// Update: go test ./internal/config -run TestValidateLocal_GoldenPerCheck -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/config -run TestValidateLocal_GoldenPerCheck
 func TestValidateLocal_GoldenPerCheck(t *testing.T) {
 	var b strings.Builder
 	for _, f := range checkFixtures() {
@@ -298,7 +288,7 @@ func bigProject() config.ResolvedConfig {
 }
 
 // TestValidateLocal_GoldenAll pins the full output for the "everything broken" project.
-// Update: go test ./internal/config -run TestValidateLocal_GoldenAll -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/config -run TestValidateLocal_GoldenAll
 func TestValidateLocal_GoldenAll(t *testing.T) {
 	ds := config.ValidateLocal(bigProject())
 	require.NotEmpty(t, ds)
@@ -309,7 +299,7 @@ func TestValidateLocal_GoldenAll(t *testing.T) {
 // ValidateLocal does NOT sort tables: diagnostics follow the input order of Tables (and, for the
 // schema-level checks, of Schemas; Resolve sorts Schemas before it gets here). The expected output is
 // fixed per input order, by fact of the current code.
-// Update: go test ./internal/config -run TestValidateLocal_OrderDependsOnInputOrder -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/config -run TestValidateLocal_OrderDependsOnInputOrder
 func TestValidateLocal_OrderDependsOnInputOrder(t *testing.T) {
 	rev := func(cfg config.ResolvedConfig, tables, schemas bool) config.ResolvedConfig {
 		out := cfg

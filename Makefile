@@ -1,4 +1,4 @@
-.PHONY: build test test-race test-smoke test-live lint snapshot clean
+.PHONY: build test test-race test-all test-smoke test-live lint snapshot clean
 
 # Version info for local builds; goreleaser (snapshot/release) sets its own via .goreleaser.yml.
 COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null) && { [ -z "$$(git status --porcelain 2>/dev/null)" ] && echo $$c || echo $$c-dirty; } || echo none)
@@ -11,9 +11,17 @@ build:
 test:
 	go test ./...
 
-# The data race detector on the packages that run code at the same time (parallel apply).
+# The data race detector on every package (timing-ratio tests skip themselves under -race).
 test-race:
-	go test -race -count=1 ./internal/executor/... ./internal/planner/... ./internal/backend/... ./cmd/...
+	go test -race -count=1 ./...
+
+# Everything before a pull request, stops at the first failure: gofmt, vet, tests, race, smoke.
+test-all:
+	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "gofmt needs to run on:"; echo "$$out"; exit 1; }
+	go vet ./...
+	go test -count=1 ./...
+	go test -race -count=1 ./...
+	test-scripts/smoke/run.sh
 
 test-smoke:
 	test-scripts/smoke/run.sh

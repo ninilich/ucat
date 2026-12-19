@@ -555,7 +555,7 @@ func TestDiff_liveNil_createTable(t *testing.T) {
 	changes, _ := differ.Diff(desired, nil)
 	require.Len(t, changes, 1)
 	assert.Equal(t, change.CreateTable, changes[0].Type())
-	assert.Contains(t, changes[0].SQL(), "CREATE TABLE")
+	assert.Equal(t, "CREATE TABLE `prod`.`silver`.`new_table` (\n  `id` BIGINT\n)", changes[0].SQL())
 }
 
 func TestDiff_createTable_SQL_columns(t *testing.T) {

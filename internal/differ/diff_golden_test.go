@@ -7,12 +7,10 @@ package differ_test
 //
 // Regenerate after an intended change:
 //
-//	go test ./internal/differ -run 'TestDiff_Golden|TestDiffSchema_Golden' -update
+//	UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run 'TestDiff_Golden|TestDiffSchema_Golden'
 
 import (
-	"flag"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,22 +21,14 @@ import (
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
 	"github.com/ninilich/ucat/internal/differ"
-	"github.com/stretchr/testify/assert"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
-
+// assertGolden compares got with testdata/<name>; UCAT_UPDATE_GOLDEN=1 rewrites the file.
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", name)
-	if *update {
-		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
-		return
-	}
-	want, err := os.ReadFile(path)
-	require.NoError(t, err, "missing golden file; run with -update")
-	assert.Equal(t, string(want), got, "golden mismatch for %s (run with -update if the change is intended)", name)
+	testenv.AssertGolden(t, filepath.Join("testdata", name), got)
 }
 
 // formatResult renders changes (one line each) and diagnostics (severity|summary|location).
@@ -234,7 +224,7 @@ func diffScenarios() []diffScenario {
 }
 
 // TestDiff_GoldenAll pins the result of Diff on a representative set of scenarios.
-// Update: go test ./internal/differ -run TestDiff_GoldenAll -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run TestDiff_GoldenAll
 func TestDiff_GoldenAll(t *testing.T) {
 	render := func() string {
 		var b strings.Builder
@@ -315,7 +305,7 @@ func schemaScenarios() []schemaScenario {
 
 // TestDiffSchema_GoldenAll pins DiffSchema: lookup by name and rename_from, warnings, change order
 // across tables (the input order of the desired tables).
-// Update: go test ./internal/differ -run TestDiffSchema_GoldenAll -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run TestDiffSchema_GoldenAll
 func TestDiffSchema_GoldenAll(t *testing.T) {
 	render := func() string {
 		var b strings.Builder

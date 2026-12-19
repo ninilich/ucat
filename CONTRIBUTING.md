@@ -13,6 +13,7 @@ cd ucat
 make build        # builds ./ucat
 make test         # go test ./...
 make test-smoke   # bash scripts against the built binary, no Databricks
+make test-all     # gofmt check, go vet, go test, go test -race, smoke: everything before a pull request, stops at the first failure
 make lint         # golangci-lint run ./... (golangci-lint v2)
 ```
 
@@ -54,8 +55,8 @@ When you add a test:
 
 - Open an issue first for anything bigger than a small fix, so we can agree on the approach.
 - Run `go build ./...`, `go vet ./...`, `gofmt -l .`, `make lint`, `go test ./...` and `make test-smoke`. Also
-  `go test -race -shuffle=on -count=3 ./...` for changes in concurrent code (`make test-race` runs the race detector on the packages
-  of the parallel `apply`; CI runs it too).
+  `go test -race -shuffle=on -count=3 ./...` for changes in concurrent code (`make test-race` runs the race detector on all
+  packages and CI runs it too; `make test-all` runs the whole local cycle in one command).
 - Add tests. A good test fails when the code it covers is broken: try breaking the code on purpose.
 - Do not use `//nolint`. Fix the cause or discuss it in the pull request.
 - Golden files (`testdata/*.golden`) are changed only on purpose; explain the diff in the pull request.

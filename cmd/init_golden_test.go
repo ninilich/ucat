@@ -7,10 +7,9 @@ package cmd
 //
 // Regenerate after an intended change:
 //
-//	go test ./cmd -run TestInit_Golden -update
+//	UCAT_UPDATE_GOLDEN=1 go test ./cmd -run TestInit_Golden
 
 import (
-	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -20,11 +19,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/require"
 )
-
-var update = flag.Bool("update", false, "rewrite golden files")
 
 // goldenDir is the absolute path of testdata, fixed at package init: tests change the working directory.
 var goldenDir = func() string {
@@ -35,18 +32,10 @@ var goldenDir = func() string {
 	return filepath.Join(wd, "testdata")
 }()
 
-// assertGolden compares got with testdata/<name>; with -update it rewrites the file.
+// assertGolden compares got with testdata/<name> (goldenDir is absolute: tests change the working directory).
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join(goldenDir, name)
-	if *update {
-		require.NoError(t, os.MkdirAll(goldenDir, 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
-		return
-	}
-	want, err := os.ReadFile(path)
-	require.NoError(t, err, "missing golden file %s; run with -update", name)
-	assert.Equal(t, string(want), got, "golden mismatch for %s (run with -update if the change is intended)", name)
+	testenv.AssertGolden(t, filepath.Join(goldenDir, name), got)
 }
 
 // goldenBlock renders text as lines prefixed with "| ", marking a missing final newline.
@@ -175,7 +164,7 @@ func initScenarios() []initScenario {
 }
 
 // TestInit_GoldenDialog runs every scenario in an empty temporary directory and pins the whole result.
-// Update: go test ./cmd -run TestInit_Golden -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./cmd -run TestInit_Golden
 func TestInit_GoldenDialog(t *testing.T) {
 	for _, sc := range initScenarios() {
 		t.Run(sc.name, func(t *testing.T) {

@@ -13,13 +13,24 @@ import (
 )
 
 // listTables through a fake workspace: all table types with type and format, columns by Position (not response order),
-// system properties dropped, user properties kept, partitions by index.
+// system properties dropped, user properties kept, partitions by index. The same fake serves GetTableProperties:
+// every property of the table (system ones too), a copy, and the error of a table that does not exist wrapped
+// with its full name.
 func TestListTables_AllTypesSortedSystemPropsFiltered(t *testing.T) {
 	var query string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if !strings.HasPrefix(r.URL.Path, "/api/2.1/unity-catalog/tables") {
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/2.1/unity-catalog/tables/prod.silver.managed":
+			_, _ = w.Write([]byte(`{"name":"managed","properties":{"clusterByAuto":"true","team":"data"}}`))
+			return
+		case "/api/2.1/unity-catalog/tables/prod.silver.missing":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error_code":"TABLE_DOES_NOT_EXIST","message":"no such table"}`))
 			return
 		}
 		query = r.URL.RawQuery
@@ -57,4 +68,13 @@ func TestListTables_AllTypesSortedSystemPropsFiltered(t *testing.T) {
 	assert.Equal(t, map[string]string{litTeam: litData}, tbl.Properties, "system properties are not user properties")
 	assert.Equal(t, "prod", tbl.Catalog)
 	assert.Equal(t, "silver", tbl.Schema)
+
+	props, err := b.GetTableProperties(t.Context(), litProd, litSilver, "managed")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"clusterByAuto": "true", litTeam: litData}, props, "all properties, the system ones too")
+
+	_, err = b.GetTableProperties(t.Context(), litProd, litSilver, "missing")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "get table prod.silver.missing: ")
+	assert.Contains(t, err.Error(), "no such table")
 }

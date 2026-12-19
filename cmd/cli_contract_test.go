@@ -262,8 +262,9 @@ func TestCLIContract_LocalFlagsUnknownOnOtherCommands(t *testing.T) {
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := executeCmd(args...)
+			stdout, _, err := executeCmdSplit(args...)
 			require.Error(t, err)
+			assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 			assert.Contains(t, err.Error(), "unknown flag")
 		})
 	}
@@ -376,8 +377,9 @@ func TestCLIContract_Drop_OnlyOneRequiredFlag(t *testing.T) {
 			m := &backendtest.MockUCBackend{}
 			useBackend(t, m)
 
-			_, err := executeCmd(tc.args...)
+			stdout, _, err := executeCmdSplit(tc.args...)
 			require.Error(t, err)
+			assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 			assert.Contains(t, err.Error(), "required flag(s)")
 			assert.Contains(t, err.Error(), tc.missing)
 			if name != "neither" {

@@ -160,6 +160,18 @@ func TestNormalizeListPath(t *testing.T) {
 			assert.Equal(t, c.want, got)
 		})
 	}
+
+	// A root that does not exist cannot be resolved through symlinks: an absolute path that the plain
+	// comparison puts outside stays outside (no panic, no guess). A path inside it is still found by the plain comparison.
+	t.Run("root does not exist", func(t *testing.T) {
+		gone := filepath.Join(root, "no-such-root")
+		got, ok := config.NormalizeListPath(gone, filepath.Join(root, "elsewhere", "orders.yml"))
+		assert.False(t, ok)
+		assert.Empty(t, got)
+		got, ok = config.NormalizeListPath(gone, filepath.Join(gone, pathOrdersFile))
+		assert.True(t, ok)
+		assert.Equal(t, pathOrdersFile, got)
+	})
 }
 
 // The root and the listed path may spell the same directory differently (macOS /var and /private/var):

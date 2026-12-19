@@ -371,6 +371,9 @@ func TestLoadErrors_UnreadableInputs_NoAbsolutePath(t *testing.T) {
 		{"catalogs dir", litCatalogs, true, litCatalogs},
 		{"catalog file", filepath.Join("catalogs", "main.yml"), false, pathCatalogMain},
 		{"table file", filepath.Join("tables", "silver", "orders.yml"), false, pathSilverOrders},
+		// the walk of the tables directory: the directory itself and a subdirectory cannot be read
+		{"tables dir", litTables, true, litTables},
+		{"tables subdirectory", filepath.Join("tables", "silver"), true, litTables},
 	}
 	for _, tc := range cases {
 		for _, args := range [][]string{{cmdValidate}, {cmdPlan, "-t", litDev}} {
@@ -506,6 +509,7 @@ func TestLoadConfig_ApplyParallelism_ErrorOnEveryCommand(t *testing.T) {
 	}
 	// validate without -t does not read the target: its bad key is not its business
 	newProject(t, projectOpts{Target: "workspace: {}\napply_parallelism: 0\n", Files: map[string]string{pathSilverOrders: tableYAMLOf(litOrders, litSilver)}})
-	_, err := executeCmd(cmdValidate)
+	_, stderr, err := executeCmdSplit(cmdValidate)
 	assert.NoError(t, err)
+	assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 }

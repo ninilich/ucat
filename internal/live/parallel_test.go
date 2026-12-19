@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,8 @@ import (
 // gateBackend measures how many ListTables calls are in flight at once. Every call waits at a gate that
 // opens settle after MaxParallel calls are in flight, so a limit that is too low shows as a
 // stuck test (the gate also opens by timeout) and a missing limit as more calls in flight than allowed:
-// the extra calls have settle to pile up.
+// the extra calls have settle to pile up. The tests that use it run in a synctest bubble: the clock is
+// fake and moves only when every goroutine is blocked, so settle is exact and costs no real time.
 type gateBackend struct {
 	*backendtest.MockUCBackend
 	inFlight, maxInFlight, calls atomic.Int32
@@ -75,14 +77,16 @@ func TestMaxParallelValue(t *testing.T) {
 }
 
 func TestFetchTablesParallelLimit(t *testing.T) {
-	refs := schemaRefs(3 * live.MaxParallel)
-	g := newGateBackend()
+	synctest.Test(t, func(t *testing.T) {
+		refs := schemaRefs(3 * live.MaxParallel)
+		g := newGateBackend()
 
-	_, err := live.FetchTables(context.Background(), g, refs, true)
-	require.NoError(t, err)
+		_, err := live.FetchTables(context.Background(), g, refs, true)
+		require.NoError(t, err)
 
-	assert.EqualValues(t, len(refs), g.calls.Load(), "every schema is listed")
-	assert.EqualValues(t, live.MaxParallel, g.maxInFlight.Load(), "parallel up to the limit and not above it")
+		assert.EqualValues(t, len(refs), g.calls.Load(), "every schema is listed")
+		assert.EqualValues(t, live.MaxParallel, g.maxInFlight.Load(), "parallel up to the limit and not above it")
+	})
 }
 
 func TestFetchTablesSequentialIsOneAtATime(t *testing.T) {
@@ -96,26 +100,28 @@ func TestFetchTablesSequentialIsOneAtATime(t *testing.T) {
 
 // The limit must not change the result: the order is the order of refs, whatever finishes first.
 func TestFetchTablesParallelKeepsOrderAboveTheLimit(t *testing.T) {
-	refs := schemaRefs(2*live.MaxParallel + 3)
-	g := newGateBackend()
-	g.settle = 0
-	// the first schemas are the slowest, so they finish last
-	g.delay = func(ref backend.SchemaRef) time.Duration {
-		var i int
-		_, _ = fmt.Sscanf(ref.UCSchema, "s%d", &i)
-		return time.Duration(len(refs)-i) * time.Millisecond
-	}
-	for i, ref := range refs {
-		g.SetFixture(ref, []*backend.LiveTable{backendtest.Live(ref.UCCatalog, ref.UCSchema, fmt.Sprintf("t%02d", i))})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		refs := schemaRefs(2*live.MaxParallel + 3)
+		g := newGateBackend()
+		g.settle = 0
+		// the first schemas are the slowest, so they finish last
+		g.delay = func(ref backend.SchemaRef) time.Duration {
+			var i int
+			_, _ = fmt.Sscanf(ref.UCSchema, "s%d", &i)
+			return time.Duration(len(refs)-i) * time.Millisecond
+		}
+		for i, ref := range refs {
+			g.SetFixture(ref, []*backend.LiveTable{backendtest.Live(ref.UCCatalog, ref.UCSchema, fmt.Sprintf("t%02d", i))})
+		}
 
-	got, err := live.FetchTables(context.Background(), g, refs, true)
-	require.NoError(t, err)
-	require.Len(t, got, len(refs))
-	for i := range refs {
-		require.Len(t, got[i], 1)
-		assert.Equal(t, fmt.Sprintf("t%02d", i), got[i][0].Name, "result[%d] belongs to refs[%d]", i, i)
-	}
+		got, err := live.FetchTables(context.Background(), g, refs, true)
+		require.NoError(t, err)
+		require.Len(t, got, len(refs))
+		for i := range refs {
+			require.Len(t, got[i], 1)
+			assert.Equal(t, fmt.Sprintf("t%02d", i), got[i][0].Name, "result[%d] belongs to refs[%d]", i, i)
+		}
+	})
 }
 
 // A failure among more schemas than the limit is still reported, once, with the schema name.
@@ -130,28 +136,30 @@ func TestFetchTablesParallelFailureAboveTheLimit(t *testing.T) {
 }
 
 func TestCheckLiveParallelLimitAndOrder(t *testing.T) {
-	n := 3 * live.MaxParallel
-	refs := schemaRefs(n)
-	schemas := make([]string, n)
-	for i, ref := range refs {
-		schemas[i] = ref.UCSchema
-	}
-	g := newGateBackend()
-	g.delay = func(ref backend.SchemaRef) time.Duration { // the first schemas finish last
-		var i int
-		_, _ = fmt.Sscanf(ref.UCSchema, "s%d", &i)
-		return time.Duration(n-i) * time.Millisecond
-	}
+	synctest.Test(t, func(t *testing.T) {
+		n := 3 * live.MaxParallel
+		refs := schemaRefs(n)
+		schemas := make([]string, n)
+		for i, ref := range refs {
+			schemas[i] = ref.UCSchema
+		}
+		g := newGateBackend()
+		g.delay = func(ref backend.SchemaRef) time.Duration { // the first schemas finish last
+			var i int
+			_, _ = fmt.Sscanf(ref.UCSchema, "s%d", &i)
+			return time.Duration(n-i) * time.Millisecond
+		}
 
-	res := live.CheckLive(context.Background(), g, resolvedWith("wh1", schemas...))
+		res := live.CheckLive(context.Background(), g, resolvedWith("wh1", schemas...))
 
-	assert.EqualValues(t, n, g.calls.Load())
-	assert.EqualValues(t, live.MaxParallel, g.maxInFlight.Load(), "parallel up to the limit and not above it")
-	require.Len(t, res, n+1)
-	for i, ref := range refs {
-		assert.Equal(t, fmt.Sprintf("schema c.%s exists", ref.UCSchema), res[i].Line, "result %d", i)
-	}
-	assert.Equal(t, "warehouse wh1 reachable", res[n].Line, "the warehouse result comes last")
+		assert.EqualValues(t, n, g.calls.Load())
+		assert.EqualValues(t, live.MaxParallel, g.maxInFlight.Load(), "parallel up to the limit and not above it")
+		require.Len(t, res, n+1)
+		for i, ref := range refs {
+			assert.Equal(t, fmt.Sprintf("schema c.%s exists", ref.UCSchema), res[i].Line, "result %d", i)
+		}
+		assert.Equal(t, "warehouse wh1 reachable", res[n].Line, "the warehouse result comes last")
+	})
 }
 
 // One failed schema among many does not stop the others, and its result stays at its own place.

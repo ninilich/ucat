@@ -11,6 +11,7 @@ import (
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
 	"github.com/ninilich/ucat/internal/differ"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -286,6 +287,9 @@ func TestDiff_decimalMalformedLeftAsIs(t *testing.T) {
 // number of runs; the clock error is then a fraction of the batch. The fastest of a few batches
 // removes outliers. A batch is at least one run, so the large input costs at most a few runs.
 func TestDiff_decimalNormalizationLinear(t *testing.T) {
+	if testenv.RaceEnabled {
+		t.Skip("timing ratio: the race detector slows the two paths unevenly")
+	}
 	const (
 		units    = 4000
 		batches  = 3
