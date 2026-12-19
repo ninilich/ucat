@@ -67,14 +67,29 @@ func TestKinds_fullDataPerType(t *testing.T) {
 		assert.Equal(t, w.groupKey, ch.GroupKey(), "GroupKey of Kind %d", ct)
 		assert.Equal(t, w.destructive, ch.IsDestructive(), "IsDestructive of Kind %d", ct)
 		if ct != change.RenameTable {
-			assert.Equal(t, tbl, ch.TableName(), "TableName of Kind %d", ct)
-			assert.Equal(t, ch.TableName(), ch.GroupKey(), "GroupKey equals TableName for Kind %d", ct)
+			assert.Equal(t, tbl, ch.ObjectName(), "ObjectName of Kind %d", ct)
+			assert.Equal(t, ch.ObjectName(), ch.GroupKey(), "GroupKey equals ObjectName for Kind %d", ct)
 		}
 	}
 	assert.Len(t, samples, int(change.KindCount), "no stray samples")
 	assert.Len(t, want, int(change.KindCount), "no stray rows")
-	// A rename is the one change whose TableName is the OLD name.
-	assert.Equal(t, tbl, samples[change.RenameTable].TableName())
+	// A rename is the one change whose ObjectName is the OLD name.
+	assert.Equal(t, tbl, samples[change.RenameTable].ObjectName())
+	// The rename shares its GroupKey with the later changes of the renamed table (planner.BuildGraph chains
+	// by GroupKey, so this pins the order guarantee of parallel apply). Mutation caught: keying the rename
+	// by the old name, or a Base.GroupKey that stops equalling the table name.
+	newTbl := change.TablePath{Catalog: "c", Schema: "s", Name: "t2"}
+	rename := samples[change.RenameTable]
+	for _, after := range []change.Change{
+		&change.AddColumnChange{Base: change.Base{Table: newTbl}},
+		&change.DropColumnChange{Base: change.Base{Table: newTbl}},
+		&change.AlterColumnChange{Base: change.Base{Table: newTbl}},
+		&change.SetTBLPropertiesChange{Base: change.Base{Table: newTbl}},
+		&change.AlterTableCommentChange{Base: change.Base{Table: newTbl}},
+		&change.DropTableChange{Base: change.Base{Table: newTbl}},
+	} {
+		assert.Equal(t, after.GroupKey(), rename.GroupKey(), "rename and %s of the renamed table share a GroupKey", after.Describe())
+	}
 }
 
 func TestKind_opPanicsForUnknown(t *testing.T) {

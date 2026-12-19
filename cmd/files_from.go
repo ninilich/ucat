@@ -24,6 +24,13 @@ func (a *app) addFilesFromFlag(c *cobra.Command) {
 	c.Flags().StringVar(&a.filesFrom, flagFilesFrom, "", "limit the run to the tables whose files are listed: a file with one path per line, relative to the project root, or - for stdin (see below)")
 }
 
+// filesFromHelp is the paragraph about --files-from in the long help of plan and apply.
+const filesFromHelp = `--files-from <path|-> limits the run to the tables whose files are listed (one path per line, relative to the project
+root; "-" reads the list from stdin). Use it to compare only what a pull request changed, for example
+git diff --name-only --relative --diff-filter=d origin/main... > changed.txt. A change in ucat.yml, catalogs/ or
+targets/ in the list compares the whole project; an empty list compares nothing and does not connect to Databricks.
+It cannot be combined with --schema or --table.`
+
 // fileList is a parsed --files-from list: source names where it came from for messages, entries are
 // the non-blank lines, normalized only for the line ends (see parseFileList).
 type fileList struct {
@@ -50,7 +57,11 @@ func (a *app) checkFilesFrom(cmd *cobra.Command) error {
 		return fmt.Errorf("apply --files-from - needs --auto-approve: stdin carries the list, so it cannot also answer the confirmation prompt")
 	}
 	if a.isTTY(cmd.InOrStdin()) {
-		return fmt.Errorf("--files-from -: stdin is a terminal; pipe the list in, for example: git diff --name-only --relative | ucat plan -t dev --files-from -")
+		example := "git diff --name-only --relative | ucat plan -t dev --files-from -"
+		if cmd.Name() == cmdApplyName {
+			example = "git diff --name-only --relative | ucat apply -t dev --files-from - --auto-approve"
+		}
+		return fmt.Errorf("--files-from -: stdin is a terminal; pipe the list in, for example: %s", example)
 	}
 	return nil
 }
@@ -73,7 +84,7 @@ func (a *app) readFileList(cmd *cobra.Command) (*fileList, error) {
 		source = fmt.Sprintf("%q", a.filesFrom)
 		data, err = os.ReadFile(a.filesFrom)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read the file list %s: %s", a.filesFrom, diag.ErrText(err))
+			return nil, fmt.Errorf("failed to read the file list %s: %s", source, diag.ErrText(err))
 		}
 	}
 	entries, err := parseFileList(data, source)
@@ -145,6 +156,14 @@ func newFileSelection(root, tablesDir string, entries []string, tables []config.
 			if config.IsYAMLLike(rel) {
 				candidates = append(candidates, rel)
 			}
+		case config.PathOther:
+			// A line with whitespace before the path ("  tables/s/t.yml") is a typo of a table file just
+			// like one with whitespace after it: the same warning and scope.unmatched, never a selection.
+			if trimmed := strings.TrimLeft(rel, " \t"); trimmed != rel &&
+				config.ClassifyPath(tablesDir, trimmed) == config.PathInTablesDir && config.IsYAMLLike(trimmed) {
+				recognized++
+				candidates = append(candidates, rel)
+			}
 		}
 	}
 	diags = append(diags, sel.addCandidates(candidates, byFile)...)
@@ -164,7 +183,7 @@ func (f *fileSelection) addCandidates(candidates []string, byFile map[string]boo
 		}
 		f.unmatched = append(f.unmatched, rel)
 		text := rel + " is in the file list but defines no table"
-		if !config.ReadsYAML(rel) {
+		if !config.ReadsYAML(rel) || strings.TrimLeft(rel, " \t") != rel {
 			text += " (only *.yml files are read)"
 		}
 		diags.Append(warn(text))

@@ -152,7 +152,7 @@ func TestAlterClusteringChange_TableNameAndDescribe(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ch := &change.AlterClusteringChange{Base: change.Base{Table: tbl}, Clustering: tc.c}
-			assert.Equal(t, "`prod`.`silver`.`orders`", ch.TableName())
+			assert.Equal(t, "`prod`.`silver`.`orders`", ch.ObjectName())
 			assert.Equal(t, tc.want, ch.Describe())
 			assert.False(t, ch.IsDestructive())
 		})

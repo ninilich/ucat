@@ -112,7 +112,7 @@ expect_exit "files-from empty path" 1
 expect_out "files-from empty path" '--files-from needs a file path'
 run plan -t dev --files-from missing-list.txt
 expect_exit "files-from missing file" 1
-expect_out "files-from missing file" 'failed to read the file list missing-list.txt'
+expect_out "files-from missing file" 'failed to read the file list "missing-list.txt"'
 run validate --files-from changed.txt
 expect_exit "validate --files-from" 1
 expect_out "validate --files-from" 'unknown flag: --files-from'

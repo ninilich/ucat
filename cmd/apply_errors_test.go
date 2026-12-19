@@ -117,7 +117,7 @@ func TestApplyPromptDecline_NothingAppliedMessageOnce(t *testing.T) {
 func failTables(names ...string) func(change.Change) bool {
 	return func(ch change.Change) bool {
 		for _, n := range names {
-			if strings.HasSuffix(ch.TableName(), "`"+n+"`") {
+			if strings.HasSuffix(ch.ObjectName(), "`"+n+"`") {
 				return true
 			}
 		}
@@ -247,5 +247,9 @@ func TestApply_Parallel_WorkerPanic_Code1(t *testing.T) {
 	_, stderr, code := runWithContext(context.Background(), cmdApply, "-t", litDev, flagAutoApprove, argParallelism, "3")
 
 	assert.Equal(t, 1, code)
-	assert.Regexp(t, `Error: internal error: executor: step \d panicked: kaboom\n$`, stderr)
+	assert.Regexp(t, `Error: internal error: executor: step \d panicked: kaboom\n`, stderr)
+	// Mutation caught: the worker's stack lost (a bare re-panic string) in the command's output.
+	assert.Contains(t, stderr, "stack of the worker:", "the stack follows the message")
+	assert.Contains(t, stderr, "runtime/debug.Stack", "it is a real goroutine stack")
+	assert.Contains(t, stderr, "executor.(*runner).execRecover", "the stack of the worker goroutine")
 }

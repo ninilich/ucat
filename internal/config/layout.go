@@ -3,7 +3,6 @@ package config
 import (
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -100,15 +99,13 @@ func IsYAMLLike(name string) bool {
 // ReadsYAML reports whether ucat reads the file name as YAML: only the exact extension .yml.
 func ReadsYAML(name string) bool { return hasYAMLExt(name) }
 
-var absListPathRe = regexp.MustCompile(`^[A-Za-z]:`)
-
 // NormalizeListPath turns a line of a file list into a cleaned path relative to the project root, with "/".
 // Backslashes become slashes, an absolute path is made relative to root (symlinks of both are resolved
 // when the plain comparison puts it outside), the result is path.Clean-ed. ok is false for a path that is
 // the root itself or outside it.
 func NormalizeListPath(root, line string) (rel string, ok bool) {
 	p := SlashPath(line)
-	if strings.HasPrefix(p, "/") || absListPathRe.MatchString(p) {
+	if strings.HasPrefix(p, "/") || driveLetterRe.MatchString(p) {
 		r, inside := relToRoot(root, filepath.FromSlash(p))
 		if !inside {
 			return "", false

@@ -262,7 +262,7 @@ func TestExecute_Graph_FailBeforeBarrier_DestructiveSkipped(t *testing.T) {
 const hangLimit = 10 * time.Second
 
 // stepKey names a change in a gate: its table and what it does (unique within the plans of the tests).
-func stepKey(ch change.Change) string { return ch.TableName() + " " + ch.Describe() }
+func stepKey(ch change.Change) string { return ch.ObjectName() + " " + ch.Describe() }
 
 // gate is the hook of a MockUCBackend: ApplyChange announces the step on started, waits for open (or
 // openAll) and then returns the error set with failing, or panics when panicking was set.
@@ -669,7 +669,7 @@ func TestExecute_Parallel_ReverseCompletion_SortedResultAndLines(t *testing.T) {
 		if step%2 == 0 {
 			verb = "failed"
 		}
-		assert.Equal(t, fmt.Sprintf("  [%d/4] %s in 0ms: %s - %s", step, verb, plan[step-1].TableName(), plan[step-1].Describe()), lines[i+1])
+		assert.Equal(t, fmt.Sprintf("  [%d/4] %s in 0ms: %s - %s", step, verb, plan[step-1].ObjectName(), plan[step-1].Describe()), lines[i+1])
 	}
 	assert.Equal(t, 2, strings.Count(out.String(), "failed in"), "one failed line per failed step")
 }
@@ -690,8 +690,37 @@ func TestExecute_Parallel_WorkerPanicIsRaisedInCaller(t *testing.T) {
 		g.open(plan[0])
 		o := awaitOutcome(t, done)
 
-		assert.Equal(t, "executor: step 2 panicked: kaboom", o.pv)
+		sp, ok := o.pv.(*executor.StepPanic)
+		require.True(t, ok, "the panic is a *StepPanic: %T", o.pv)
+		assert.Equal(t, 2, sp.Step)
+		assert.Equal(t, "kaboom", sp.Value)
 		assert.Contains(t, out.String(), "[1/2] applied in", "the step that was running finished and printed")
+		// Mutations caught: the stack not captured in the worker (empty or of the caller), Error() without the
+		// value or the stack, the value converted to a string.
+		assert.Contains(t, string(sp.Stack), "(*gate).hook", "the stack is the worker's, with the panicking function")
+		assert.Contains(t, sp.Error(), "step 2 panicked: kaboom")
+		assert.Contains(t, sp.Error(), "(*gate).hook", "Error() carries the stack")
+		var viaAs *executor.StepPanic
+		assert.True(t, errors.As(error(sp), &viaAs))
+		assert.NoError(t, sp.Unwrap(), "a string value has nothing to unwrap")
+	})
+	t.Run("error value is unwrapped", func(t *testing.T) {
+		boom := errors.New("boom")
+		plan := indepPlan(2)
+		g := newGate(t, plan)
+		g.panicking(plan[1], boom)
+		done := runAsync(context.Background(), plan, 2, g.b, newLineWriter())
+
+		startedAre(t, plan, g.awaitStarted(t, 2), 1, 2)
+		g.open(plan[1])
+		g.open(plan[0])
+		o := awaitOutcome(t, done)
+
+		sp, ok := o.pv.(*executor.StepPanic)
+		require.True(t, ok, "%T", o.pv)
+		assert.Same(t, boom, sp.Value, "the original value, not its text")
+		assert.ErrorIs(t, sp, boom)
+		assert.Contains(t, sp.Error(), "boom")
 	})
 	t.Run("one worker", func(t *testing.T) {
 		plan := indepPlan(2)

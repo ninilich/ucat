@@ -23,9 +23,14 @@ type Graph struct {
 // changed here). Two kinds of edges:
 //   - a chain per table: a step depends on the previous step with the same GroupKey;
 //   - a barrier: when the plan has a destructive step, one barrier node is put before the first such step.
-//     It depends on all the steps before it, and every destructive step depends on it, so no destructive
-//     step starts before every non-destructive one is done. The barrier is not a step: it is not counted
-//     in Steps and not numbered.
+//     It depends on every step before it, and every destructive step depends on it, so no destructive step
+//     starts before every step that stands before the first destructive one is done. The barrier is not a
+//     step: it is not counted in Steps and not numbered.
+//
+// The guarantee rests on the order of the plan, not on the graph: Plan puts the drops last, so the steps
+// before the first destructive step are all the non-destructive ones. A plan with a non-destructive step
+// after a destructive one would let that step run next to the drops. The same GroupKey chain edges
+// serialize the steps of one table (see change.Change.GroupKey).
 //
 // A plan without destructive steps has no barrier. The number of edges is linear in the number of steps.
 func BuildGraph(plan []change.Change) Graph {
@@ -45,7 +50,7 @@ func BuildGraph(plan []change.Change) Graph {
 		if prev, ok := last[ch.GroupKey()]; ok {
 			deps = append(deps, prev)
 		}
-		if ch.IsDestructive() && (len(deps) == 0 || deps[0] != barrier) {
+		if ch.IsDestructive() {
 			deps = append(deps, barrier) // the order of deps does not matter
 		}
 		last[ch.GroupKey()] = len(g.Nodes)

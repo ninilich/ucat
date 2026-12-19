@@ -225,6 +225,19 @@ func TestCLIContract_HelpListsOwnFlagsOnly(t *testing.T) {
 	}
 }
 
+// The --files-from paragraph is one shared text in the help of plan and apply; apply adds the stdin rule at
+// the end. Mutation caught: a copy of the paragraph drifting in one command, or the apply sentence dropped.
+func TestCLIContract_HelpFilesFromParagraph(t *testing.T) {
+	plan, err := executeCmd(cmdPlan, "--help")
+	require.NoError(t, err)
+	apply, err := executeCmd(cmdApply, "--help")
+	require.NoError(t, err)
+	assert.Contains(t, plan, filesFromHelp)
+	assert.Contains(t, apply, filesFromHelp)
+	assert.NotContains(t, plan, "needs --auto-approve")
+	assert.Contains(t, apply, filesFromHelp+` "apply --files-from -" needs --auto-approve.`)
+}
+
 func TestCLIContract_LocalFlagsUnknownOnOtherCommands(t *testing.T) {
 	cases := map[string][]string{
 		"apply --detailed-exitcode": {cmdApply, "-t", litDev, flagDetailedExitcode},

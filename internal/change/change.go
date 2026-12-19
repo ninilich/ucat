@@ -119,12 +119,15 @@ type Change interface {
 	Describe() string // human-readable, used for plan output
 	SQL() string      // exact DDL statement; empty string for REST-only changes
 	IsDestructive() bool
-	// TableName is the SQL-quoted full name of the table the change applies to, e.g.
+	// ObjectName is the SQL-quoted full name of the table the change applies to, e.g.
 	// "`catalog`.`schema`.`table`". For RenameTableChange it is the old (current) name.
-	TableName() string
-	// GroupKey is the table a change is grouped under in the plan output: TableName(), except
+	ObjectName() string
+	// GroupKey is the table a change is grouped under in the plan output: ObjectName(), except
 	// that a table rename is keyed by the new name so it shares a header with later changes
-	// of the same table.
+	// of the same table. It is also the key that serializes parallel steps (planner.BuildGraph chains
+	// the steps with the same GroupKey), so it decides which changes of apply never run at the same
+	// time: a rename and the changes of the renamed table share a key, and changing a key changes the
+	// order guarantees of apply_parallelism. Keep it in step with the plan grouping on purpose.
 	GroupKey() string
 	// Detail says what the change is about, for the machine-readable output.
 	Detail() Detail
@@ -180,18 +183,18 @@ func (p TablePath) Subject() string {
 	return fmt.Sprintf("table %q", p.Label())
 }
 
-// Base is embedded by every change that targets one table. It provides TableName, GroupKey and
+// Base is embedded by every change that targets one table. It provides ObjectName, GroupKey and
 // IsDestructive (false); a type overrides only what differs: DropTableChange and DropColumnChange are
 // destructive, RenameTableChange names two tables and so does not embed Base.
 type Base struct {
 	Table TablePath
 }
 
-// TableName is the SQL-quoted full name of the table.
-func (b Base) TableName() string { return b.Table.FullName() }
+// ObjectName is the SQL-quoted full name of the table.
+func (b Base) ObjectName() string { return b.Table.FullName() }
 
-// GroupKey is the table the change is grouped under in the plan: the same as TableName.
-func (b Base) GroupKey() string { return b.TableName() }
+// GroupKey is the table the change is grouped under in the plan: the same as ObjectName.
+func (b Base) GroupKey() string { return b.ObjectName() }
 
 // Detail is the table of the change; a type with a column or a previous name overrides it.
 func (b Base) Detail() Detail { return tableDetail(b.Table) }
@@ -407,8 +410,8 @@ func (c *RenameTableChange) Detail() Detail {
 // IsDestructive reports whether the change loses data.
 func (c *RenameTableChange) IsDestructive() bool { return false }
 
-// TableName is the SQL-quoted name of the table the change applies to.
-func (c *RenameTableChange) TableName() string { return c.OldPath.FullName() }
+// ObjectName is the SQL-quoted name of the table the change applies to.
+func (c *RenameTableChange) ObjectName() string { return c.OldPath.FullName() }
 
 // GroupKey is the table the change is grouped under in the plan.
 func (c *RenameTableChange) GroupKey() string {

@@ -540,6 +540,12 @@ func TestFilesFrom_Selection(t *testing.T) {
 			warns: []string{fmt.Sprintf(ffNoTableWarn, pathSilverOrders+" ") + ffOnlyYML}, tables: []string{}, unmatch: []string{pathSilverOrders + " "}},
 		{name: "trailing tab after a missing file, next to a table", list: "tables/silver/new.yml\t\n" + pathSilverOrders + "\n", summary: ffOneOfFour,
 			warns: []string{fmt.Sprintf(ffNoTableWarn, "tables/silver/new.yml\t") + ffOnlyYML}, tables: []string{tblSilverOrd}, unmatch: []string{"tables/silver/new.yml\t"}, listed: silverOnly, changes: 1},
+		// Mutation caught: dropping the PathOther branch in newFileSelection (the line would only count in the
+		// "none of the paths" hint, no warning, not in scope.unmatched), or the line being trimmed and selected.
+		{name: "leading space before an existing table file, alone: warning, unmatched, never selected, no hint", list: " " + pathSilverOrders + "\n", summary: ffNoTables,
+			warns: []string{fmt.Sprintf(ffNoTableWarn, " "+pathSilverOrders) + ffOnlyYML}, tables: []string{}, unmatch: []string{" " + pathSilverOrders}},
+		{name: "leading tab before a missing file, next to a table", list: "\ttables/silver/new.yml\n" + pathSilverOrders + "\n", summary: ffOneOfFour,
+			warns: []string{fmt.Sprintf(ffNoTableWarn, "\ttables/silver/new.yml") + ffOnlyYML}, tables: []string{tblSilverOrd}, unmatch: []string{"\ttables/silver/new.yml"}, listed: silverOnly, changes: 1},
 		{name: "the file of an existing table in another letter case is not that table", list: "tables/silver/Orders.yml\n", summary: ffNoTables,
 			warns: []string{fmt.Sprintf(ffNoTableWarn, "tables/silver/Orders.yml")}, tables: []string{}, unmatch: []string{"tables/silver/Orders.yml"}},
 
@@ -758,9 +764,9 @@ func TestFilesFrom_Errors(t *testing.T) {
 		{name: "apply from stdin needs --auto-approve", stdin: pathSilverOrders + "\n", args: []string{cmdApply, argFilesFrom, "-"}, want: "apply --files-from - needs --auto-approve"},
 		{name: "apply from stdin needs --auto-approve, with -t and a plan without destructive changes", stdin: pathSilverOrders + "\n", args: []string{cmdApply, "-t", litDev, argFilesFrom, "-"}, want: "apply --files-from - needs --auto-approve"},
 		{name: "plan from a terminal", tty: true, args: []string{cmdPlan, argFilesFrom, "-"}, want: "--files-from -: stdin is a terminal; pipe the list in, for example: git diff --name-only --relative | ucat plan -t dev --files-from -"},
-		{name: "apply from a terminal", tty: true, args: []string{cmdApply, flagAutoApprove, argFilesFrom, "-"}, want: "stdin is a terminal"},
-		{name: "a missing file", args: []string{cmdPlan, "-t", litDev, argFilesFrom, "nofile.txt"}, want: "failed to read the file list nofile.txt"},
-		{name: "a directory instead of a file", args: []string{cmdPlan, "-t", litDev, argFilesFrom, litTables}, want: "failed to read the file list " + litTables},
+		{name: "apply from a terminal", tty: true, args: []string{cmdApply, flagAutoApprove, argFilesFrom, "-"}, want: "--files-from -: stdin is a terminal; pipe the list in, for example: git diff --name-only --relative | ucat apply -t dev --files-from - --auto-approve"},
+		{name: "a missing file", args: []string{cmdPlan, "-t", litDev, argFilesFrom, "nofile.txt"}, want: `failed to read the file list "nofile.txt"`},
+		{name: "a directory instead of a file", args: []string{cmdPlan, "-t", litDev, argFilesFrom, litTables}, want: `failed to read the file list "` + litTables + `"`},
 		{name: "quoted line", list: "\"tables/silver/ü.yml\"\n", args: []string{cmdPlan, "-t", litDev, flagJSON}, want: `the file list "list.txt", line 1: ` + quoteErr},
 		{name: "quoted line, second line, after a blank one", list: pathSilverOrders + "\n\n\"x\"\n", args: []string{cmdApply, "-t", litDev, flagAutoApprove}, want: `line 3: ` + quoteErr},
 		{name: "quoted line from stdin", stdin: "\"x\"\n", args: []string{cmdPlan, "-t", litDev, argFilesFrom, "-"}, want: `the file list stdin, line 1: ` + quoteErr},

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +49,8 @@ func (e *ApplyError) Unwrap() error { return e.Err }
 // ExecOpts controls execution behavior.
 type ExecOpts struct {
 	AutoApprove bool
-	// Now is the clock of the step durations; nil means time.Now. Tests inject their own.
+	// Now is the clock of the step durations; nil means time.Now. Tests inject their own. With Parallelism
+	// above 1 it is called from several goroutines at once, so it must be safe for concurrent use.
 	Now func() time.Time
 	// Parallelism is the largest number of steps that run at the same time; a value below 1 counts as 1.
 	// See Workers.
@@ -122,7 +124,12 @@ func Execute(ctx context.Context, plan []change.Change, b backend.UCBackend, opt
 //
 // One goroutine, the caller's, owns the Result and out: the workers only call the backend and the clock
 // and hand their outcome over a channel. A panic of a worker is recovered there and raised again in the
-// caller's goroutine after the running steps are finished.
+// caller's goroutine after the running steps are finished, as a *StepPanic that keeps the original value
+// and the stack of the worker. With one worker the step runs in the caller's goroutine and its panic is not
+// touched.
+//
+// The backend's ApplyChange and the clock opts.Now are called from several goroutines at the same time when
+// there is more than one worker: both must be safe for concurrent use.
 //
 // A canceled ctx (Ctrl+C) never interrupts a running change: the steps are executed on a context that
 // is not canceled with ctx, so the DDL is not cut in the middle, and the cancel is looked at before each
@@ -203,6 +210,27 @@ type stepDone struct {
 	err        error
 	panicked   bool
 	pv         any
+	stack      []byte // the stack of the worker at the panic, for panicked steps
+}
+
+// StepPanic is the value ExecuteGraph panics with when a worker goroutine panicked (with more than one
+// worker): Value is the original value of the panic and Stack the stack of the worker goroutine at that
+// moment, which a plain re-panic in another goroutine would lose. Error prints both.
+type StepPanic struct {
+	Step  int
+	Value any
+	Stack []byte
+}
+
+// Error says which step panicked, with the original value, then the stack of the worker.
+func (p *StepPanic) Error() string {
+	return fmt.Sprintf("executor: step %d panicked: %v\n\nstack of the worker:\n%s", p.Step, p.Value, p.Stack)
+}
+
+// Unwrap returns the original value when it is an error.
+func (p *StepPanic) Unwrap() error {
+	err, _ := p.Value.(error)
+	return err
 }
 
 // schedule is the readiness of the graph nodes and the steps in flight; the scheduler goroutine owns it.
@@ -319,7 +347,7 @@ func (s *schedule) repanic() {
 		return
 	}
 	first := slices.MinFunc(s.panics, func(a, b stepDone) int { return a.step - b.step })
-	panic(fmt.Sprintf("executor: step %d panicked: %v", first.step, first.pv))
+	panic(&StepPanic{Step: first.step, Value: first.pv, Stack: first.stack})
 }
 
 // exec applies step (1-based) of node i and times it. It touches neither res nor out.
@@ -333,7 +361,7 @@ func (r *runner) exec(i, step int) stepDone {
 func (r *runner) execRecover(i, step int) (d stepDone) {
 	defer func() {
 		if v := recover(); v != nil {
-			d = stepDone{node: i, step: step, panicked: true, pv: v}
+			d = stepDone{node: i, step: step, panicked: true, pv: v, stack: debug.Stack()}
 		}
 	}()
 	return r.exec(i, step)
@@ -344,13 +372,13 @@ func (r *runner) report(d stepDone) {
 	ch := r.g.Steps[d.step-1]
 	total := len(r.g.Steps)
 	if d.err != nil {
-		_, _ = fmt.Fprintf(r.out, "  [%d/%d] failed in %s: %s - %s\n", d.step, total, d.took, ch.TableName(), ch.Describe())
+		_, _ = fmt.Fprintf(r.out, "  [%d/%d] failed in %s: %s - %s\n", d.step, total, d.took, ch.ObjectName(), ch.Describe())
 		r.res.Failures = append(r.res.Failures, Failure{Step: d.step, Change: ch, Err: d.err})
 		return
 	}
 	r.res.Applied++
 	r.res.AppliedSteps = append(r.res.AppliedSteps, d.step)
-	_, _ = fmt.Fprintf(r.out, "  [%d/%d] applied in %s: %s - %s\n", d.step, total, d.took, ch.TableName(), ch.Describe())
+	_, _ = fmt.Fprintf(r.out, "  [%d/%d] applied in %s: %s - %s\n", d.step, total, d.took, ch.ObjectName(), ch.Describe())
 }
 
 // popMin removes and returns the smallest element of the non-empty set.

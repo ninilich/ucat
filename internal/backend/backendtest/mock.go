@@ -13,7 +13,7 @@ import (
 type ApplyCall struct {
 	Kind     change.Kind
 	Describe string
-	Table    string // ch.TableName(): the old name for a rename
+	Table    string // ch.ObjectName(): the old name for a rename
 	Key      string // ch.GroupKey(): the table the steps of one chain share
 }
 
@@ -108,7 +108,7 @@ func (m *MockUCBackend) enter(ch change.Change) (hook func(context.Context, chan
 	m.calls = append(m.calls, ApplyCall{
 		Kind:     ch.Type(),
 		Describe: ch.Describe(),
-		Table:    ch.TableName(),
+		Table:    ch.ObjectName(),
 		Key:      ch.GroupKey(),
 	})
 	if m.inFlight++; m.inFlight > m.maxInFlight {

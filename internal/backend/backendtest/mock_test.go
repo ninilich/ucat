@@ -26,7 +26,7 @@ func (c *testChange) Type() change.Kind     { return c.ct }
 func (c *testChange) Describe() string      { return c.describe }
 func (c *testChange) SQL() string           { return c.sql }
 func (c *testChange) IsDestructive() bool   { return c.destructive }
-func (c *testChange) TableName() string     { return c.table }
+func (c *testChange) ObjectName() string    { return c.table }
 func (c *testChange) GroupKey() string      { return c.key }
 func (c *testChange) Detail() change.Detail { return change.Detail{} }
 
@@ -170,7 +170,7 @@ func TestMockBackend_ApplyHookInFlightAndErrorRules(t *testing.T) {
 	// SetApplyErrorFor is persistent and picks by the change
 	r := &backendtest.MockUCBackend{}
 	ruleErr := errors.New("rule")
-	r.SetApplyErrorFor(func(c change.Change) bool { return c.TableName() == "t2" }, ruleErr)
+	r.SetApplyErrorFor(func(c change.Change) bool { return c.ObjectName() == "t2" }, ruleErr)
 	for range 2 {
 		assert.ErrorIs(t, r.ApplyChange(ctx, c2), ruleErr, "not consumed")
 	}

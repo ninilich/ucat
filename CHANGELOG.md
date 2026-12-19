@@ -13,7 +13,7 @@ several changes at once.
 
 - **`apply_parallelism` and `--parallelism N`.** `apply` runs up to N changes at the same time. N is `--parallelism`,
   else `apply_parallelism` in `targets/<t>.yml`, else in `ucat.yml`, else 1 (one at a time, as before). The changes of
-  one table keep their order, and drops start after all changes that are not drops. After the first failed change no new change
+  one table keep their order, and a drop starts after every step before the first drop is done (`plan` puts drops last, so after all changes that are not drops). After the first failed change no new change
   starts, the running ones finish, and every failed change is reported (`failures` in `--json`, one line each in the
   error, a multi-line text instead of the one-line text of a sequential run; this and the text `interrupted; i of N steps applied, k steps not applied` appear whenever more than one step can run at once, that is N above 1 from the flag or from `apply_parallelism` and a plan of two or more steps). Step lines appear when a step finishes. Ctrl+C waits for all running statements. The value must be a whole
   number of 1 or more. See [Commands](docs/commands.md#apply) and [CI/CD](docs/ci-cd.md#large-projects).
@@ -27,13 +27,14 @@ several changes at once.
   [Commands](docs/commands.md#file-lists) and [CI/CD](docs/ci-cd.md#large-projects).
 - **A new field `scope` in `plan --json` and `apply --json`.** It says what was compared: `tables` is `null` for the
   whole project, or the list of tables picked by `--schema`, `--table` or `--files-from` (`catalog`, `schema`, `table`,
-  `file`); `unmatched` lists the files of a `--files-from` list that define no table (empty otherwise). `schema_version` stays 1; existing
-  fields are unchanged.
+  `file`); `unmatched` lists the files of a `--files-from` list that define no table (empty otherwise). `schema_version` stays 1; this field is
+  added, and the one exception is `failed`, which is replaced (see below).
 - **`apply --json` lists the steps in two new fields.** `applied_steps` is the list of the step numbers that were
   applied, `failures` the list of failed changes (the same objects as the old `failed`; at most one unless `apply_parallelism` is above 1). Both are
-  always arrays, and they come before `scope`. `applied` and `skipped` are unchanged; `schema_version` stays 1.
+  always arrays, and they come before `scope`. `applied` and `skipped` are unchanged.
 - **`failed` in `apply --json` is replaced by `failures`.** The `failed` field is gone: read `failures[0]` instead (an
-  empty list where `failed` was `null`). Check scripts that read `failed`.
+  empty list where `failed` was `null`), or the exit code. This is the one deliberate exception to "fields are only
+  added" inside `schema_version` 1, which stays 1. Check scripts that read `failed`.
 
 ### Good to know
 

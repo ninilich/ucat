@@ -23,7 +23,7 @@ func addColOn(p change.TablePath, col string) change.Change {
 }
 
 func appliedLine(i, n int, ch change.Change) string {
-	return fmt.Sprintf("  [%d/%d] applied in 0ms: %s - %s", i, n, ch.TableName(), ch.Describe())
+	return fmt.Sprintf("  [%d/%d] applied in 0ms: %s - %s", i, n, ch.ObjectName(), ch.Describe())
 }
 
 func appliedLines(out string) []string {
@@ -102,7 +102,7 @@ func TestExecute_Output_FailureOnSecondOfThree(t *testing.T) {
 	require.Len(t, lines, 1, "only the first change is reported as applied; got: %q", out.String())
 	assert.Equal(t, appliedLine(1, 3, plan[0]), lines[0])
 	// the failed change is named on out, the reason is only in the returned error
-	assert.Contains(t, out.String(), "  [2/3] failed in 0ms: "+plan[1].TableName()+" - "+plan[1].Describe()+"\n")
+	assert.Contains(t, out.String(), "  [2/3] failed in 0ms: "+plan[1].ObjectName()+" - "+plan[1].Describe()+"\n")
 	assert.NotContains(t, out.String(), "boom")
 	assert.NotContains(t, out.String(), "[3/3]")
 	assert.Less(t, strings.Index(out.String(), "[1/3]"), strings.Index(out.String(), "[2/3] failed"))

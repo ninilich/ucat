@@ -15,11 +15,7 @@ Nothing is changed. Needs -t <target>; no SQL warehouse is required.
 --schema and --table limit the plan to some tables (see "ucat apply --help" for the rules); changes of the other
 tables are not planned. Both may be repeated.
 
---files-from <path|-> limits the run to the tables whose files are listed (one path per line, relative to the project
-root; "-" reads the list from stdin). Use it to compare only what a pull request changed, for example
-git diff --name-only --relative --diff-filter=d origin/main... > changed.txt. A change in ucat.yml, catalogs/ or
-targets/ in the list compares the whole project; an empty list compares nothing and does not connect to Databricks.
-It cannot be combined with --schema or --table.
+` + filesFromHelp + `
 
 Exit code: 0 on success, 1 on error, 130 when interrupted by Ctrl+C or SIGTERM (nothing is changed).
 With --detailed-exitcode: 0 = no changes, 2 = changes present.

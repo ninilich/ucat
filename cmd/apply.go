@@ -42,11 +42,7 @@ without regard to case. Both flags may be repeated and combine as a union; a tab
 selected like any other, a live table that is not in the YAML is never touched. A name that matches nothing
 fails before UC is read and lists the available schemas and tables.
 
---files-from <path|-> limits the run to the tables whose files are listed (one path per line, relative to the project
-root; "-" reads the list from stdin). Use it to compare only what a pull request changed, for example
-git diff --name-only --relative --diff-filter=d origin/main... > changed.txt. A change in ucat.yml, catalogs/ or
-targets/ in the list compares the whole project; an empty list compares nothing and does not connect to Databricks.
-It cannot be combined with --schema or --table; "apply --files-from -" needs --auto-approve.
+` + filesFromHelp + ` "apply --files-from -" needs --auto-approve.
 
 Ctrl+C or SIGTERM: the steps that are running are finished (a statement is not cut in the middle; with
 several at once all of them, each can take up to 30 minutes), no new step starts, the line "interrupted after
@@ -199,7 +195,7 @@ func applyFailure(err error, res executor.Result, parallel bool) error {
 	if parallel && len(res.Failures) > 0 {
 		return parallelFailure(res)
 	}
-	return fmt.Errorf("apply failed after %d/%d changes: %s - %s: %w", res.Applied, res.Total, applyErr.Change.TableName(), applyErr.Change.Describe(), applyErr.Err)
+	return fmt.Errorf("apply failed after %d/%d changes: %s - %s: %w", res.Applied, res.Total, applyErr.Change.ObjectName(), applyErr.Change.Describe(), applyErr.Err)
 }
 
 // parallelFailure words the failure of an apply with several workers: "apply failed: A of T changes
@@ -216,7 +212,7 @@ func parallelFailure(res executor.Result) error {
 	}
 	errs := make([]error, 0, len(res.Failures))
 	for _, f := range res.Failures {
-		fmt.Fprintf(&b, "\n  [%d/%d] %s - %s: %v", f.Step, res.Total, f.Change.TableName(), f.Change.Describe(), f.Err)
+		fmt.Fprintf(&b, "\n  [%d/%d] %s - %s: %v", f.Step, res.Total, f.Change.ObjectName(), f.Change.Describe(), f.Err)
 		errs = append(errs, &executor.ApplyError{Change: f.Change, Err: f.Err})
 	}
 	return &applyFailedError{msg: b.String(), errs: errs}

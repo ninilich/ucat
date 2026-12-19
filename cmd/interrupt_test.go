@@ -225,7 +225,7 @@ func TestInterrupt_Apply_JSON_Parallel_WithFailure(t *testing.T) {
 	}
 	mock.SetApplyHook(func(_ context.Context, ch change.Change) error {
 		entered <- struct{}{}
-		if strings.HasSuffix(ch.TableName(), ".`b`") {
+		if strings.HasSuffix(ch.ObjectName(), ".`b`") {
 			if err := wait(releaseB); err != nil {
 				return err
 			}
@@ -448,7 +448,7 @@ func TestApply_WorkersDecideTheWording(t *testing.T) {
 	})
 	failA := func(mock *backendtest.MockUCBackend) {
 		mock.SetApplyHook(func(_ context.Context, ch change.Change) error {
-			if strings.HasSuffix(ch.TableName(), ".`a`") {
+			if strings.HasSuffix(ch.ObjectName(), ".`a`") {
 				return errors.New("boom a")
 			}
 			return nil

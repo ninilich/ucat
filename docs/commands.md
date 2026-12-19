@@ -94,9 +94,9 @@ paths relative to it: `git diff --name-only --relative --diff-filter=d origin/ma
   the whole project is compared, as without the flag, with one warning:
   `<file> is in the file list: comparing the whole project` (it names the first such file).
 - A `*.yml` or `*.yaml` file inside `tables_dir` that defines no table (a typo, a deleted or renamed file, a `.yaml`
-  extension, a space or tab at the end of the line): a warning `<path> is in the file list but defines no table` (with
-  `(only *.yml files are read)` for `.yaml`, upper-case `.YML` and a name with trailing whitespace; the line is kept
-  as written, not trimmed into a selection), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
+  extension, a space or tab at the start or the end of the line): a warning `<path> is in the file list but defines no table` (with
+  `(only *.yml files are read)` for `.yaml`, upper-case `.YML` and a name with leading or trailing whitespace; the line is kept
+  as written, not trimmed into a selection; a line with whitespace before the path, such as `  tables/s/t.yml`, is treated the same way), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
   are ignored silently, and so are files outside the project (docs, CI files).
 - A non-empty list in which no path is a file of the project (`ucat.yml`, `catalogs/`, `targets/`, `tables_dir`) gives a
   warning with a hint about paths relative to the project root and `git diff --relative`.
@@ -122,7 +122,7 @@ not called): a UTF-16 file (it has NUL bytes; PowerShell `>` writes UTF-16 by de
 `--files-from` cannot be combined with `--schema` or `--table`. It needs `tables_dir` inside the project (no `..` and not
 absolute): that is an error only with this flag, other commands and runs without it are not affected.
 `apply --files-from -` needs `--auto-approve`, because stdin carries the list and cannot also answer the confirmation
-prompt (`apply --files-from changed.txt` asks as usual). `--files-from -` with a terminal as stdin is an error; stdin
+prompt (`apply --files-from changed.txt` asks as usual). `--files-from -` with a terminal as stdin is an error (its example is the `ucat apply ... --files-from - --auto-approve` pipeline for `apply`); stdin
 from a pipe, a file or `/dev/null` is fine.
 
 ## apply
@@ -149,7 +149,7 @@ runs in parallel is limited by the order of the plan:
 
 - the changes of one table keep their order (a rename, then the properties and column changes of the renamed table);
   only the changes of different tables run at the same time;
-- a destructive change (`DROP COLUMN`, `DROP TABLE`) starts only after every change of the plan that is not a drop is done (drops of different tables can run together).
+- a destructive change (`DROP COLUMN`, `DROP TABLE`) starts only after every step that stands before the first destructive one in the plan is done; `plan` puts all drops last, so that is every change that is not a drop (drops of different tables can run together).
 
 With more than one change at a time (N above 1 and a plan of two or more steps) ucat prints `Running up to N steps at a time; ...` first, and each step line is
 printed when its step finishes, so the lines may not follow the plan; `[i/N]` is still the number of the step in the plan
@@ -239,7 +239,9 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
 ## JSON output
 
 `plan --json` and `apply --json` print one JSON document. The contract is versioned by `schema_version` (currently
-`1`). In 1.x fields are only added and new values of `op` may appear: ignore what you do not know.
+`1`). Within a version fields are only added and new values of `op` may appear: ignore what you do not know. The one
+deliberate exception: ucat 1.3 replaced the `failed` field of `apply --json` by `failures` and kept version 1; read
+`failures` (or the exit code).
 
 `plan --json`:
 

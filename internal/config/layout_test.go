@@ -143,6 +143,11 @@ func TestNormalizeListPath(t *testing.T) {
 		{"backslash parent", `..\x.yml`, "", false},
 		{"absolute outside", "/etc/passwd", "", false},
 		{"unc-like", `\\server\share\x.yml`, "", false},
+		// Mutation caught: NormalizeListPath without the shared drive-letter check (a "C:/..." line would be a
+		// relative path inside the project).
+		{"windows drive, backslashes", `C:\Users\x\tables\silver\orders.yml`, "", false},
+		{"windows drive, slashes", "c:/proj/tables/silver/orders.yml", "", false},
+		{"windows drive-relative", "C:tables/silver/orders.yml", "", false},
 		{"absolute root itself", root, "", false},
 		{"absolute inside", filepath.Join(root, litTables, "silver", "orders.yml"), pathOrdersFile, true},
 		{"absolute inside, unclean", filepath.Join(root, litTables) + "/./silver//orders.yml", pathOrdersFile, true},

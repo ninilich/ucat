@@ -218,6 +218,7 @@ func readYAML(root, path string, v any, checks ...func(rel string, data []byte) 
 	return rel, data, decodeStrict(rel, data, v)
 }
 
+// driveLetterRe matches a Windows drive letter at the start of a path ("C:\x", "C:x"); shared by isAbsolutePath and NormalizeListPath.
 var driveLetterRe = regexp.MustCompile(`^[A-Za-z]:`)
 
 // isAbsolutePath reports whether p is an absolute path in any OS spelling, independent of the

@@ -30,7 +30,7 @@ func TestPlan_largePlanKeepsInputOrderWithinGroup(t *testing.T) {
 	next := map[change.Kind]int{}
 	for _, ch := range out {
 		want := fmt.Sprintf("`c`.`s`.`t%02d`", next[ch.Type()])
-		assert.Equal(t, want, ch.TableName(), "type %d out of input order", ch.Type())
+		assert.Equal(t, want, ch.ObjectName(), "type %d out of input order", ch.Type())
 		next[ch.Type()]++
 	}
 }

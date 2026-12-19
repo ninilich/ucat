@@ -183,7 +183,7 @@ can ask for more than dev when its warehouse is bigger. This is a way to try, no
 depends on the warehouse; see the example below.
 
 - **What runs together.** Changes of different tables. The changes of one table keep their order, and a drop
-  (`DROP COLUMN`, `DROP TABLE`) starts only after every change that is not a drop is done (drops of different tables can run together).
+  (`DROP COLUMN`, `DROP TABLE`) starts only after every step before the first destructive one is done; `plan` puts all drops last, so that is every change that is not a drop (drops of different tables can run together).
 - **The warehouse sets the limit.** It runs only so many statements at once and queues the rest. A statement in the queue
   uses up ucat's 30-minute wait, and a value above what the warehouse can run puts statements in the queue instead of
   making the run faster. Start with a small value and look at the step times.

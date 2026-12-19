@@ -1,7 +1,7 @@
 package differ_test
 
 // Characterization (golden) tests for Diff and DiffSchema: they pin the whole result (the list of
-// changes with the operation name (Type().Op()), TableName, Describe, SQL and the diagnostics with their order, severity, text and
+// changes with the operation name (Type().Op()), ObjectName, Describe, SQL and the diagnostics with their order, severity, text and
 // location), so a refactoring of Diff cannot silently change anything observable. SQL per change type
 // is in sql_golden_test.go; here the subject is the Diff result as a whole.
 //
@@ -48,7 +48,7 @@ func formatResult(changes []change.Change, ds diag.Diagnostics) string {
 		b.WriteString("changes: none\n")
 	}
 	for i, c := range changes {
-		fmt.Fprintf(&b, "change %d: %s destructive=%v table=%s\n", i, c.Type().Op(), c.IsDestructive(), c.TableName())
+		fmt.Fprintf(&b, "change %d: %s destructive=%v table=%s\n", i, c.Type().Op(), c.IsDestructive(), c.ObjectName())
 		fmt.Fprintf(&b, "  describe: %s\n", c.Describe())
 		fmt.Fprintf(&b, "  sql: %q\n", c.SQL())
 	}

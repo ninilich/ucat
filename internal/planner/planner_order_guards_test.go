@@ -121,6 +121,47 @@ func TestPlan_allTypesShuffled_stableGroupOrder(t *testing.T) {
 	}
 }
 
+// Barrier guard: after Plan every destructive step stands after every non-destructive one, so the barrier
+// (placed before the first destructive step) waits for all non-drops. Mutation caught: a drop group
+// ordered before an add/alter/create group in OrderGroup, or Plan not sorting destructive steps last.
+func TestPlan_DestructiveAfterAllNonDestructive_BarrierWaitsForAll(t *testing.T) {
+	plan0 := graphKindsPlan()
+	rng := rand.New(rand.NewSource(99))
+	for i := 0; i < 40; i++ {
+		in := append([]change.Change{}, plan0...)
+		rng.Shuffle(len(in), func(a, b int) { in[a], in[b] = in[b], in[a] })
+		plan := planner.Plan(in)
+
+		lastNonDestructive, firstDestructive := -1, len(plan)
+		for k, ch := range plan {
+			if ch.IsDestructive() {
+				firstDestructive = min(firstDestructive, k)
+			} else {
+				lastNonDestructive = k
+			}
+		}
+		require.Less(t, lastNonDestructive, firstDestructive, "a non-destructive step stands after a drop: %v", typesOf(plan))
+
+		g := planner.BuildGraph(plan)
+		nodeOf := map[int]int{}
+		var bar []int
+		for k, n := range g.Nodes {
+			if n.Step == 0 {
+				bar = append(bar, k)
+			} else {
+				nodeOf[n.Step] = k
+			}
+		}
+		require.Len(t, bar, 1)
+		for k, ch := range plan {
+			if !ch.IsDestructive() {
+				assert.Less(t, nodeOf[k+1], bar[0], "every non-destructive step is before the barrier")
+				assert.Contains(t, g.Nodes[bar[0]].Deps, nodeOf[k+1], "the barrier waits for step %d", k+1)
+			}
+		}
+	}
+}
+
 // --- BuildGraph ---
 
 // graphKindsPlan has every Kind: table A (testPath) gets all but the renames, B is renamed old -> new and
@@ -392,6 +433,18 @@ func TestBuildGraph_BarrierPositionsAndChains(t *testing.T) {
 	ren := &change.RenameTableChange{OldPath: oldP, NewName: litOther}
 	g = planner.BuildGraph([]change.Change{ren, other})
 	assert.Equal(t, []planner.Node{{Step: 1}, {Step: 2, Deps: []int{0}}}, g.Nodes)
+
+	// A rename and the later steps of the renamed table (any kind, a drop too) form one chain: each step
+	// depends on the previous one. Mutation caught: the rename keyed by the old name (chain breaks).
+	newP := change.TablePath{Catalog: litCat, Schema: litSch, Name: litNew}
+	ren2 := &change.RenameTableChange{OldPath: oldP, NewName: litNew}
+	g = planner.BuildGraph([]change.Change{
+		ren2,
+		&change.SetTBLPropertiesChange{Base: change.Base{Table: newP}, Properties: map[string]string{"k": "v"}},
+		&change.AddColumnChange{Base: change.Base{Table: newP}, Column: config.Column{Name: "a", Type: typINT}},
+		&change.DropColumnChange{Base: change.Base{Table: newP}, ColumnName: "d"},
+	})
+	assert.Equal(t, []planner.Node{{Step: 1}, {Step: 2, Deps: []int{0}}, {Step: 3, Deps: []int{1}}, {Step: 0, Deps: []int{0, 1, 2}}, {Step: 4, Deps: []int{2, 3}}}, g.Nodes)
 
 	// Two destructive steps share the one barrier; the second also chains to the first (same table).
 	g = planner.BuildGraph([]change.Change{add("a"), drop, &change.DropTableChange{Base: change.Base{Table: p}}})

@@ -12,7 +12,10 @@ import (
 // SchemaVersion is the version of the --json contract of plan and apply, the value of the
 // "schema_version" field. Within one version fields are only added and "op" gains new values: a
 // consumer must ignore what it does not know. Removing or renaming a field, or changing its meaning,
-// is a new version. Both documents end with "scope": what the run compared (see Scope).
+// is a new version. One deliberate exception: ucat 1.3 replaced the "failed" field of apply by
+// "failures" and kept version 1, so scripts must read "failures" (or the exit code).
+//
+// Both documents end with "scope": what the run compared (see Scope).
 const SchemaVersion = 1
 
 type jsonOutput struct {
