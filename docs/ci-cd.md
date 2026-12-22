@@ -68,8 +68,7 @@ jobs:
       - run: ucat apply -t prod --auto-approve
 ```
 
-The example builds the latest release of ucat with Go. To get the same ucat on every run, replace `latest` with a version (for
-example `@v1.2.0`) or download the binary of a release from
+The example builds the latest release of ucat with Go. To get the same ucat on every run, replace `latest` with a version tag (`@vX.Y.Z`, see the releases page) or download the binary of a release from
 [GitHub Releases](https://github.com/ninilich/ucat/releases). Adjust the names and the paths to your project. The `prod` environment
 can hold an approval rule, a manual gate before `apply`. `plan` and `apply` use different environments, each with its
 own secrets (the same names, different values), so `plan` runs as a read-only service principal: see the next section.
