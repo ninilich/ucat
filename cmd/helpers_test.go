@@ -86,6 +86,7 @@ func newTestRoot() *cobra.Command {
 	a.newBackend = testBackendFactory
 	a.goos = testGOOS
 	a.now = (&stepClock{}).Now
+	a.isTTY = testIsTTY
 	return newRootCmd(a)
 }
 
@@ -105,6 +106,17 @@ func (c *stepClock) Now() time.Time {
 	defer c.mu.Unlock()
 	c.t = c.t.Add(testStep)
 	return c.t
+}
+
+// testIsTTY decides whether the test stdin is a terminal (--files-from -); see useTTY. Never a terminal by default.
+var testIsTTY = func(io.Reader) bool { return false }
+
+// useTTY makes the test app see stdin as a terminal (or not) until the end of the test.
+func useTTY(t *testing.T, isTerminal bool) {
+	t.Helper()
+	orig := testIsTTY
+	testIsTTY = func(io.Reader) bool { return isTerminal }
+	t.Cleanup(func() { testIsTTY = orig })
 }
 
 // testStdin is the single point where tests set the root command input (test code only).
@@ -152,10 +164,11 @@ func useStdinReader(t *testing.T, r io.Reader) {
 // applied change and injects failures. Zero value of every knob = pass-through to the mock.
 type spyBackend struct {
 	*backendtest.MockUCBackend
-	forbidden                                       *testing.T         // non-nil: ListTables, ApplyChange and CheckWarehouse fail this test
-	listErr                                         error              // every ListTables call fails with this error
-	failList                                        *backend.SchemaRef // ListTables fails (assert.AnError) for this schema only
-	failApplyOn                                     int                // the n-th (1-based) ApplyChange call fails
+	forbidden                                       *testing.T               // non-nil: ListTables, ApplyChange and CheckWarehouse fail this test
+	listErr                                         error                    // every ListTables call fails with this error
+	failList                                        *backend.SchemaRef       // ListTables fails (assert.AnError) for this schema only
+	failApplyOn                                     int                      // the n-th (1-based) ApplyChange call fails
+	failApplyFor                                    func(change.Change) bool // ApplyChange fails for the changes it picks (for runs with several workers, where the n-th call is not fixed)
 	mu                                              sync.Mutex
 	factoryCalls, listCalls, applyCalls, checkCalls int
 	propsCalls                                      int // GetTableProperties calls (preflight)
@@ -233,7 +246,7 @@ func (b *spyBackend) ApplyChange(ctx context.Context, ch change.Change) error {
 	if b.onApply != nil {
 		b.onApply(ctx)
 	}
-	if n == b.failApplyOn {
+	if n == b.failApplyOn || (b.failApplyFor != nil && b.failApplyFor(ch)) {
 		return errors.New("statement FAILED: boom")
 	}
 	err := b.MockUCBackend.ApplyChange(ctx, ch)
@@ -308,7 +321,11 @@ func destructivePlanMock(t *testing.T, tmpDir string) *backendtest.MockUCBackend
 
 // executorResult is the result of an apply of total steps that stopped after applied of them.
 func executorResult(applied, total int) executor.Result {
-	return executor.Result{Total: total, Applied: applied, Skipped: total - applied, Aborted: executor.AbortInterrupted}
+	var steps []int
+	for i := 1; i <= applied; i++ {
+		steps = append(steps, i)
+	}
+	return executor.Result{Total: total, Applied: applied, Skipped: total - applied, AppliedSteps: steps, Aborted: executor.AbortInterrupted}
 }
 
 const cmdProbe = "probe"

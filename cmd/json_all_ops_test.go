@@ -145,9 +145,14 @@ func TestApplyJSON_EveryKindOp(t *testing.T) {
 	m := allOpsProject(t)
 	stdout, stderr, err := executeCmdSplit("apply", "-t", "dev", "--auto-approve", "--json")
 	require.NoError(t, err, "stderr: %s", stderr)
-	var a applyJSON
-	decodeSingleJSON(t, stdout, &a)
-	assert.Nil(t, a.Failed)
+	a := assertApplyJSONInvariants(t, stdout)
+	assert.Empty(t, a.Failures)
+	wantSteps := make([]int, a.Total)
+	for i := range wantSteps {
+		wantSteps[i] = i + 1
+	}
+	assert.Equal(t, wantSteps, a.AppliedSteps)
+	assert.Contains(t, stdout, `"failures":[],"scope":`)
 	assert.Equal(t, 1, a.SchemaVersion)
 	assert.Zero(t, a.Skipped)
 	assert.Equal(t, a.Total, a.Applied)
@@ -155,7 +160,7 @@ func TestApplyJSON_EveryKindOp(t *testing.T) {
 	assert.NotContains(t, stdout, "drop_create")
 }
 
-// A failure on each step of the all-ops plan reports exactly that change in `failed` (its op, step and
+// A failure on each step of the all-ops plan reports exactly that change in `failures` (and the steps before it in `applied_steps`) (its op, step and
 // fields as in plan --json) and counts the rest as skipped.
 func TestApplyJSON_Golden_FailedStepOfEveryOp(t *testing.T) {
 	allOpsProject(t) // only to learn the plan; each run below starts from the same fixtures
@@ -178,16 +183,24 @@ func TestApplyJSON_Golden_FailedStepOfEveryOp(t *testing.T) {
 
 		var raw struct {
 			Total, Applied, Skipped int
-			Failed                  map[string]any `json:"failed"`
+			AppliedSteps            []int            `json:"applied_steps"`
+			Failures                []map[string]any `json:"failures"`
 		}
 		decodeSingleJSON(t, stdout, &raw)
-		require.NotNil(t, raw.Failed, "step %d", step)
+		assertApplyJSONInvariants(t, stdout)
+		require.Len(t, raw.Failures, 1, "step %d", step)
+		failure := raw.Failures[0]
+		wantApplied := make([]int, 0, step-1)
+		for s := 1; s < step; s++ {
+			wantApplied = append(wantApplied, s)
+		}
+		assert.Equal(t, wantApplied, raw.AppliedSteps, "step %d", step)
 		assert.Equal(t, len(plan.Changes), raw.Total)
 		assert.Equal(t, step-1, raw.Applied)
 		assert.Equal(t, len(plan.Changes)-step, raw.Skipped)
-		require.Contains(t, raw.Failed, "error")
-		assert.Contains(t, raw.Failed["error"], "boom")
-		failed := maps.Clone(raw.Failed)
+		require.Contains(t, failure, "error")
+		assert.Contains(t, failure["error"], "boom")
+		failed := maps.Clone(failure)
 		delete(failed, "error")
 		assert.Equal(t, planned, failed, "failed change = the planned change of step %d", step)
 		fmt.Fprintf(&golden, "step %d fails:\n%s", step, indentJSON(t, stdout))

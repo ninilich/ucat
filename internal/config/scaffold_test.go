@@ -73,5 +73,7 @@ func TestScaffold_Text(t *testing.T) {
 		want += "catalogs:\n  main:\n    uc_name: dev_uc\n"
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
+		assert.NotContains(t, got, "apply_parallelism", "init never writes the key")
 	}
+	assert.NotContains(t, proj, "apply_parallelism", "init never writes the key")
 }

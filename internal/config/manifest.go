@@ -81,6 +81,10 @@ type ProjectConfig struct {
 	// PullTblProperties are the tblproperties keys or masks (trailing *) that "ucat pull" writes
 	// when --tblproperties is not given. Used by pull only. "all" and "none" are not allowed here.
 	PullTblProperties []string `yaml:"pull_tblproperties,omitempty"`
+	// ApplyParallelism is the largest number of changes "ucat apply" runs at the same time; nil means
+	// not set (the target's value or the default 1 applies). The loader accepts only a whole number of 1
+	// or more. Needs ucat 1.3.0 or newer.
+	ApplyParallelism *int `yaml:"apply_parallelism,omitempty"`
 }
 
 // TargetConfig is loaded from targets/<name>.yml.
@@ -88,6 +92,8 @@ type ProjectConfig struct {
 type TargetConfig struct {
 	Workspace WorkspaceConfig          `yaml:"workspace,omitempty"`
 	Catalogs  map[string]CatalogConfig `yaml:"catalogs,omitempty"` // key = logical catalog name
+	// ApplyParallelism overrides ProjectConfig.ApplyParallelism; nil means not set.
+	ApplyParallelism *int `yaml:"apply_parallelism,omitempty"`
 }
 
 // ResolvedSchema is a fully resolved catalog+schema pair with both logical and real UC names.
@@ -114,7 +120,10 @@ type ResolvedConfig struct {
 	WarehouseID   string           // SQL Warehouse ID; may be empty if plan has no SQL changes
 	Schemas       []ResolvedSchema // all schemas in scope
 	Tables        []Table          // all tables with ResolvedCatalog and ResolvedSchema filled
-	NoTarget      bool             // no -t: UC names set only in a target are unknown, so name checks that need them are skipped
+	// ApplyParallelism is the target's apply_parallelism, else ucat.yml's, else 1; the --parallelism
+	// flag is applied by the command.
+	ApplyParallelism int
+	NoTarget         bool // no -t: UC names set only in a target are unknown, so name checks that need them are skipped
 }
 
 // SchemaByLogical returns the first schema with the given logical name (a table's schema: field).

@@ -25,6 +25,11 @@ warning|table "t", column "Id": rename_from is same as name; no rename will occu
 warning|table "a.b c": name contains a dot or whitespace|tables/silver/a.b c.yml
 == c12
 error|rename_from "old" is used by both table "n1" and table "n2"|tables/silver/n2.yml
+== c12-three-tables
+error|rename_from "old" is used by both table "a" and table "b"|tables/silver/b.yml
+error|rename_from "old" is used by both table "a" and table "c"|tables/silver/c.yml
+== c12-different-schemas-ok
+== c12-empty-rename-from-ok
 == c13
 warning|table "t", column "a b": name contains a dot or whitespace|tables/silver/t.yml
 warning|table "t", column "c.d": name contains a dot or whitespace|tables/silver/t.yml

@@ -53,6 +53,7 @@ checked.
 ucat plan -t dev
 ucat plan -t prod --show-sql
 ucat plan -t prod --schema silver --table gold.customers
+ucat plan -t dev --files-from changed.txt
 ucat plan -t prod --json --detailed-exitcode
 ```
 
@@ -66,6 +67,7 @@ Reads the live state and prints the changes `apply` would run, in the order they
 | `--detailed-exitcode` | Exit 0 when there are no changes, 2 when there are |
 | `--schema <name>` | Only the tables of this schema; repeatable |
 | `--table <schema.table>` or `<table>` | Only this table; repeatable. A bare name selects it in every schema |
+| `--files-from <path\|->` | Only the tables whose files are listed in this file (`-` reads the list from stdin), see [File lists](#file-lists) |
 
 The summary line counts `add` (create table), `destroy` (drop table, drop column) and `change` (everything else).
 
@@ -75,7 +77,53 @@ The summary line counts `add` (create table), `destroy` (drop table, drop column
 matches nothing fails before Unity Catalog is read and lists what is available. Only the selected tables are compared
 and changed, but ucat reads from Unity Catalog every managed table of each schema that has a selected table (one list
 call per schema); schemas without a selected table are not read. A table with `drop: true` is selected like any other.
-A rename is selected by the new name. A live table that is not in the YAML is never touched.
+A rename is selected by the new name. A live table that is not in the YAML is never touched. With `--json` the selection
+is listed in `scope`.
+
+### File lists
+
+`--files-from <path|->` limits `plan` and `apply` to the tables whose files are in a list, for example the files a pull
+request changed. It has no short form and no `ucat.yml` key. The list is a text file (or stdin with `-`), one path per
+line, relative to the project root, in UTF-8. A relative path of the list file itself is relative to the current
+directory. Run ucat from the project root, and when the project is in a subdirectory of the repository make git print
+paths relative to it: `git diff --name-only --relative --diff-filter=d origin/main... > changed.txt`.
+
+- A table file in the list: that table is compared. Order does not matter, and the tables are compared in the order of
+  the files of the project.
+- `ucat.yml`, anything under `catalogs/` or `targets/` (any depth, any extension, also the file of another target):
+  the whole project is compared, as without the flag, with one warning:
+  `<file> is in the file list: comparing the whole project` (it names the first such file).
+- A `*.yml` or `*.yaml` file inside `tables_dir` that defines no table (a typo, a deleted or renamed file, a `.yaml`
+  extension, a space or tab at the start or the end of the line): a warning `<path> is in the file list but defines no table` (with
+  `(only *.yml files are read)` for `.yaml`, upper-case `.YML` and a name with leading or trailing whitespace; the line is kept
+  as written, not trimmed into a selection; a line with whitespace before the path, such as `  tables/s/t.yml`, is treated the same way), and the path goes to `scope.unmatched`. Other files inside `tables_dir` (a README)
+  are ignored silently, and so are files outside the project (docs, CI files).
+- A non-empty list in which no path is a file of the project (`ucat.yml`, `catalogs/`, `targets/`, `tables_dir`) gives a
+  warning with a hint about paths relative to the project root and `git diff --relative`.
+- An empty list (or one of blank lines) compares nothing: exit code 0, `No changes. Infrastructure is up-to-date.`, no
+  call to Databricks (ucat does not even connect). The whole project is still loaded and validated locally, like with
+  `--schema`. The same holds when the list names no table at all: a list with nothing to select is not an error, so a
+  typo in a path shows only as a warning and in `scope.unmatched`.
+- Stderr gets one extra line: `--files-from: comparing 2 of 120 tables`, `--files-from: comparing all 120 tables` or
+  `--files-from: no tables selected; nothing is compared`. It is printed only with `--files-from`.
+
+ucat reads every managed table of each schema that has a selected table (one list call per schema), so the flag does not
+make the reading faster per schema; it keeps the tables that were not changed, and the schemas without one, out of the
+run.
+
+Input: a UTF-8 byte order mark is removed, lines may end with CRLF, `\` is read as `/`, `./` and `//` are cleaned,
+duplicates are dropped, and an absolute path inside the project root is made relative to it. A path is compared with the
+file names exactly, so on macOS and Windows a path whose letter case differs from the file on disk is `unmatched`. Git
+lists the path of a symbolic link, not of its target. Errors (exit code 1, nothing is printed on stdout, Databricks is
+not called): a UTF-16 file (it has NUL bytes; PowerShell `>` writes UTF-16 by default), a line that starts with a quote
+(git quotes names with special characters: use `git -c core.quotePath=false`), an unreadable file, an empty value
+(`--files-from ""`).
+
+`--files-from` cannot be combined with `--schema` or `--table`. It needs `tables_dir` inside the project (no `..` and not
+absolute): that is an error only with this flag, other commands and runs without it are not affected.
+`apply --files-from -` needs `--auto-approve`, because stdin carries the list and cannot also answer the confirmation
+prompt (`apply --files-from changed.txt` asks as usual). `--files-from -` with a terminal as stdin is an error (its example is the `ucat apply ... --files-from - --auto-approve` pipeline for `apply`); stdin
+from a pipe, a file or `/dev/null` is fine.
 
 ## apply
 
@@ -83,17 +131,40 @@ A rename is selected by the new name. A live table that is not in the YAML is ne
 ucat apply -t dev
 ucat apply -t prod --auto-approve
 ucat apply -t prod --schema silver
+ucat apply -t dev --files-from changed.txt
+ucat apply -t prod --auto-approve --parallelism 4
 ```
 
-Plans, runs the preflight checks, asks for confirmation if the plan has a destructive change, and runs the changes one by
-one as SQL on the target's warehouse. The first failure stops the run with exit code 1. Each step line shows its
-duration: `[3/12] applied in 1.6s: ...`.
+Plans, runs the preflight checks, asks for confirmation if the plan has a destructive change, and runs the changes as SQL
+on the target's warehouse, one at a time by default (several at once with `--parallelism`, see below). The first failure
+stops the run with exit code 1. Each step line shows its duration: `[3/12] applied in 1.6s: ...`.
 
-Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table` (as in `plan`).
+Flags: `-t`, `--auto-approve`, `--show-sql`, `--json`, `--schema`, `--table`, `--files-from` (as in `plan`) and
+`--parallelism N`.
 
-**Ctrl+C or SIGTERM:** the running step is finished (a statement is not cut in the middle), no new step starts, ucat
-prints `interrupted after step i/N; k steps not applied` and exits with 130. A second signal ends the process at once.
-Run `apply` again to continue: the state is read live.
+**Parallel apply.** `--parallelism N`, or `apply_parallelism` in `targets/<t>.yml` or `ucat.yml`, runs up to N changes
+at the same time. The value is the flag, else the target, else `ucat.yml`, else 1 (one at a time, as before); it must be a
+whole number of 1 or more, and there is no upper limit. Never more changes run at once than the plan has steps. What
+runs in parallel is limited by the order of the plan:
+
+- the changes of one table keep their order (a rename, then the properties and column changes of the renamed table);
+  only the changes of different tables run at the same time;
+- a destructive change (`DROP COLUMN`, `DROP TABLE`) starts only after every step that stands before the first destructive one in the plan is done; `plan` puts all drops last, so that is every change that is not a drop (drops of different tables can run together).
+
+With more than one change at a time (N above 1 and a plan of two or more steps) ucat prints `Running up to N steps at a time; ...` first, and each step line is
+printed when its step finishes, so the lines may not follow the plan; `[i/N]` is still the number of the step in the plan
+(the same number as `step` in `plan --json`). `Apply complete in ...` is the real (wall-clock) time. After the first
+failed change no new change starts; the changes that are running are finished, and every failed change is reported: one
+line each in the error (`apply failed: 3 of 6 changes applied, 2 failed, 1 not started`) and in `failures` of
+`--json`. A failed run is continued by running `apply` again. `apply_parallelism` needs ucat 1.3.0 or newer: older
+versions reject the key. A bigger N does not mean a faster run, see [CI/CD](ci-cd.md#large-projects).
+
+**Ctrl+C or SIGTERM:** the running steps are finished (a statement is not cut in the middle), no new step starts, ucat
+prints `interrupted after step i/N; k steps not applied` (when more than one step can run at once, by `--parallelism` or `apply_parallelism`
+and a plan of two or more steps: `interrupted; i of N steps applied, k steps not applied`) and exits with 130; if a running step failed, the exit code is 1. When several steps run at once ucat waits for
+all running statements, and each can take up to 30 minutes. A second signal ends the process at once and can leave up to N
+statements running on the warehouse: run `ucat plan` to see what is done. Run `apply` again to continue: the state is read
+live.
 
 **Without a terminal** and without `--auto-approve`, a plan with a destructive change is not applied (`apply cancelled`,
 exit code 1).
@@ -156,9 +227,9 @@ includes it. A property named exactly `none` or `all` can only be selected with 
 | Code | Meaning |
 |---|---|
 | 0 | Success. `plan --detailed-exitcode`: no changes |
-| 1 | Error, or the destructive prompt was declined |
+| 1 | Error (also a failed step in an interrupted `apply`), or the destructive prompt was declined |
 | 2 | `plan --detailed-exitcode`: changes present |
-| 130 | Interrupted by Ctrl+C or SIGTERM |
+| 130 | Interrupted by Ctrl+C or SIGTERM, with no failed step |
 
 ## Output streams
 
@@ -168,7 +239,9 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
 ## JSON output
 
 `plan --json` and `apply --json` print one JSON document. The contract is versioned by `schema_version` (currently
-`1`). In 1.x fields are only added and new values of `op` may appear: ignore what you do not know.
+`1`). Within a version fields are only added and new values of `op` may appear: ignore what you do not know. The one
+deliberate exception: ucat 1.3 replaced the `failed` field of `apply --json` by `failures` and kept version 1; read
+`failures` (or the exit code).
 
 `plan --json`:
 
@@ -191,7 +264,8 @@ stdout carries the result: the plan, the progress of `apply`, JSON. stderr carri
       "sql": "ALTER TABLE `dev`.`silver`.`orders` ADD COLUMN `discount` DOUBLE",
       "destructive": false
     }
-  ]
+  ],
+  "scope": {"tables": null, "unmatched": []}
 }
 ```
 
@@ -207,9 +281,35 @@ When planning fails, no JSON is printed and the exit code is 1.
 `apply --json`:
 
 ```json
-{"schema_version": 1, "total": 4, "applied": 1, "failed": null, "skipped": 3, "aborted": "interrupted"}
+{"schema_version": 1, "total": 4, "applied": 1, "skipped": 3, "aborted": "interrupted", "applied_steps": [1], "failures": [], "scope": {"tables": null, "unmatched": []}}
 ```
 
-`failed` is `null` or the change as in the plan plus `error`. `aborted` appears only when the run stopped without a failed
-change: `declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. The plan,
-the progress and the prompt go to stderr.
+`applied_steps` lists the numbers of the applied steps in ascending order (the same numbers as `step` in `plan --json`).
+`failures` lists the failed changes, each as in the plan plus `error` (at most one with `apply_parallelism` 1, because the
+run stops at the first failure; with more, every failed step, ascending by `step`). Both are always arrays, never `null`. `applied` is the length of `applied_steps`, and `total` is `applied` +
+`skipped` + the length of `failures`. There is no `failed` field: it was replaced by `failures`. `aborted` appears when the run stopped before its end:
+`declined` (the prompt was answered no), `input_error` (the prompt could not be read) or `interrupted`. `interrupted` can
+come together with a non-empty `failures` when several steps run at once and one fails while the signal arrives; the exit
+code is then 1. The plan,
+the progress and the prompt go to stderr. `apply` without `warehouse_id` prints no JSON either.
+
+`scope` says what was compared, and it is the last field of both documents. `tables` is `null` when the whole project was
+compared (also when a global file is in a `--files-from` list). When `--schema`, `--table` or a `--files-from` list of
+table files is given, it is the list of the selected tables (empty when none was selected), each with `catalog`, `schema`,
+`table` (names in Unity Catalog, as in `changes`) and `file` (the path of the table file, relative to the project root,
+with `/`). The list follows the order of the files of the project, not the order of the flags and not the order of
+`changes`: match by name, not by position. A selected table is in the list even when it has no changes. `unmatched` is
+always an array: the files of a `--files-from` list inside `tables_dir` that define no table (empty without the flag, and
+also filled when `tables` is `null`). For the same selection `scope` is the same in
+`plan --json` and `apply --json`:
+
+```json
+"scope": {"tables": [{"catalog": "dev", "schema": "silver", "table": "orders", "file": "tables/silver/orders.yml"}], "unmatched": []}
+```
+
+With a `--files-from` list that has a typo next to a table file, or only the typo:
+
+```json
+"scope": {"tables": [{"catalog": "dev", "schema": "silver", "table": "orders", "file": "tables/silver/orders.yml"}], "unmatched": ["tables/silver/ordres.yml"]}
+"scope": {"tables": [], "unmatched": ["tables/silver/ordres.yml"]}
+```

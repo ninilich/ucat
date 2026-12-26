@@ -74,8 +74,12 @@ func TestDrop_ApplyError(t *testing.T) {
 	mock.SetApplyError(errors.New("table not found"))
 	useBackend(t, mock)
 
-	_, err := executeCmd("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
+	stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
 	require.Error(t, err, "ApplyChange error must propagate to the caller")
+	assert.Equal(t, 1, codeOf(err))
+	assert.EqualError(t, err, "drop `dev`.`silver`.`orders`: table not found")
+	assert.Empty(t, stdout, "nothing is reported as dropped")
+	assert.Equal(t, "Error: drop `dev`.`silver`.`orders`: table not found\n", stderr)
 }
 
 // --auto-approve is bound to apply and drop only.
@@ -133,30 +137,6 @@ func TestDrop_NameInOtherCase_IsTheSameTable(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Equal(t, "✓ dropped `dev`.`silver`.`orders`\n", stdout)
 	assert.Equal(t, []string{"DROP TABLE IF EXISTS `dev`.`silver`.`orders`"}, spy.sqls)
-}
-
-// A view, an external table or an Iceberg table is refused: exit code 1, no DROP sent (DROP TABLE would
-// delete a view).
-func TestDrop_ForeignTable_RefusedWithoutDrop(t *testing.T) {
-	want := map[string]string{
-		"view":     `table "silver.orders" is a VIEW; ucat drops managed Delta tables only`,
-		"external": `table "silver.orders" is an EXTERNAL; ucat drops managed Delta tables only`,
-		"iceberg":  `table "silver.orders" is a managed ICEBERG table; ucat drops managed Delta tables only`,
-	}
-	for _, tt := range foreignCases {
-		t.Run(tt.name, func(t *testing.T) {
-			setupTestProject(t)
-			spy := newSpy(foreignFixture(tt.tableType, tt.format))
-			useSpy(t, spy)
-
-			stdout, stderr, err := executeCmdSplit("drop", "-t", "dev", "--schema", "silver", "--table", "orders", "--auto-approve")
-			require.Error(t, err)
-			assert.Equal(t, 1, codeOf(err))
-			assert.Equal(t, "Error: "+want[tt.name]+"\n", stderr)
-			assert.Empty(t, stdout)
-			assert.Zero(t, spy.applyCalls, "no DROP may be sent")
-		})
-	}
 }
 
 // The statement drop sends tolerates a table dropped in the meantime (IF EXISTS), and names the table in full.

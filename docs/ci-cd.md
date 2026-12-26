@@ -68,8 +68,7 @@ jobs:
       - run: ucat apply -t prod --auto-approve
 ```
 
-The example builds the latest release of ucat with Go. To get the same ucat on every run, replace `latest` with a version (for
-example `@v1.2.0`) or download the binary of a release from
+The example builds the latest release of ucat with Go. To get the same ucat on every run, replace `latest` with a version tag (`@vX.Y.Z`, see the releases page) or download the binary of a release from
 [GitHub Releases](https://github.com/ninilich/ucat/releases). Adjust the names and the paths to your project. The `prod` environment
 can hold an approval rule, a manual gate before `apply`. `plan` and `apply` use different environments, each with its
 own secrets (the same names, different values), so `plan` runs as a read-only service principal: see the next section.
@@ -134,13 +133,88 @@ Two ways, both explicit:
 ## Machine-readable output
 
 `ucat plan -t prod --json` prints the plan as JSON, for a bot that comments on the pull request, and
-`ucat apply -t prod --auto-approve --json` prints the result (`applied`, `failed`, `skipped`). See
+`ucat apply -t prod --auto-approve --json` prints the result (`applied`, `failures`, `skipped`). See
 [Commands](commands.md#json-output). The contract is versioned and in 1.x only grows.
 
 ## Large projects
 
-`plan` and `pull` read one list call per schema, and their time barely grows with the number of tables. `apply` runs the
+`plan` and `pull` read one list call per schema, and their time barely grows with the number of tables. By default `apply` runs the
 statements one after another (about 1.6 s for a simple `CREATE TABLE` on a serverless 2X-Small warehouse), so a first
-apply of a thousand tables takes tens of minutes. Use `--schema` and `--table` to apply a part. Two `ucat` processes with
-different selectors can run in parallel (measured: about 2x with two processes and about 4x with four), with service
-principal credentials. Parallel `apply` inside ucat is planned, see the [Roadmap](../ROADMAP.md).
+apply of a thousand tables takes tens of minutes. `apply_parallelism` or `--parallelism N` makes it run several at once
+(see below). `--schema` and `--table` apply a part by name. Two `ucat` processes
+with different selectors can run in parallel (measured: about 2x with two processes and about 4x with four), with service
+principal credentials. For a pull request, give `plan` and `apply` the list of the files it changed with `--files-from`:
+only those tables are compared and changed.
+
+Write the list to a file in a step of its own, then use the file. Name the tables directory of the project (`tables_dir`
+in `ucat.yml`, default `tables`) in the command, and keep deleted files out of the list (`--diff-filter=d`). If the name is
+wrong, the list misses the table files, and the run reports `No changes`, so keep the two in step:
+
+```bash
+# the checkout needs the history of the base branch: fetch-depth: 0 (GitHub Actions) or a full clone
+TABLES_DIR=tables   # the same as tables_dir in ucat.yml
+git diff --name-only --relative --diff-filter=d origin/main... -- "$TABLES_DIR" ucat.yml catalogs targets > changed.txt
+
+ucat plan -t dev --files-from changed.txt
+ucat apply -t dev --files-from changed.txt --auto-approve
+```
+
+The same `changed.txt` can be passed between jobs as an artifact, so the review and the apply use one list. `apply` reads
+the live state again and does not replay a plan; if a run stops in the middle, run it again with the same list. A
+change in `ucat.yml`, `catalogs/` or `targets/` in the list compares the whole project. An empty list compares nothing,
+exits with 0 and does not connect to Databricks. Only file paths are matched: a directory name such as `tables/silver` selects nothing. Names with non-ASCII characters need `git -c core.quotePath=false diff ...`.
+
+The list can also come from stdin, but then set `set -o pipefail`, otherwise a failed `git` (no `origin/main`, a shallow
+clone) gives an empty list, `No changes` and exit code 0:
+
+```bash
+set -o pipefail
+git diff --name-only --relative --diff-filter=d origin/main... | ucat apply -t dev --files-from - --auto-approve
+```
+
+`apply --files-from -` needs `--auto-approve`, because stdin carries the list. See [Commands](commands.md#file-lists).
+
+### Parallel apply
+
+`apply_parallelism: 4` in `ucat.yml` or in a target file, or `ucat apply --parallelism 4` for one run, lets `apply` run up
+to 4 changes at the same time. The flag wins over the target, the target over `ucat.yml`; the default is 1. A prod target
+can ask for more than dev when its warehouse is bigger. This is a way to try, not a promise of speed: how much it helps
+depends on the warehouse; see the example below.
+
+- **What runs together.** Changes of different tables. The changes of one table keep their order, and a drop
+  (`DROP COLUMN`, `DROP TABLE`) starts only after every step before the first destructive one is done; `plan` puts all drops last, so that is every change that is not a drop (drops of different tables can run together).
+- **The warehouse sets the limit.** It runs only so many statements at once and queues the rest. A statement in the queue
+  uses up ucat's 30-minute wait, and a value above what the warehouse can run puts statements in the queue instead of
+  making the run faster. Start with a small value and look at the step times.
+- **Requests.** A short statement is one request (ucat waits up to 50 seconds for it, without polling). A longer one is
+  polled every 2 seconds; the client of the Databricks SDK allows 15 requests per second, which matters only when many
+  long statements run at once.
+- **Reading is not faster.** `plan` and the read before `apply` stay one list call per schema; `apply_parallelism` does not
+  change them.
+- **A repeated request.** The SDK repeats a request after a network error, also the one that sends a statement, so in
+  theory a statement can run twice (a second `ADD COLUMN` fails with "already exists"). The more requests, the more likely.
+  After a failure run `ucat plan` to see the state.
+- **A failure.** After the first failed change no new change starts, the running ones are finished, and every failed change
+  is in the output and in `failures` of `--json`. Run `apply` again to continue.
+- **Ctrl+C.** ucat waits for the running statements (each up to 30 minutes) and starts no new one, then prints
+  `interrupted; i of N steps applied, k steps not applied` (this text and the multi-line failure text appear whenever
+  more than one step can run at once: N above 1, from the flag or from `apply_parallelism`, and a plan of two or more
+  steps). A second signal ends the process at once, without the `interrupted` line. Statements already sent to Databricks still finish there (up to N of
+  them); run `ucat plan` afterwards to see what is left.
+- **Output.** Step lines come in the order the steps finish, `[i/N]` is the number of the step in the plan. For a script,
+  read `apply --json`. `Apply complete in` is the wall-clock time.
+- **Versions.** `apply_parallelism` needs ucat 1.3.0 or newer; older versions reject the key.
+
+**An example, for one configuration only.** A small schema of 40 tables, 3 DDL statements per table (120 steps),
+on a shared serverless 2X-Small warehouse; each value is the time of one `apply` (two runs, rounded):
+
+| `apply_parallelism` | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Time of `apply` | 88 s | 44 s | 22 s | 12 s | 9 s | 9 s |
+
+The time fell almost in proportion up to about 8, then stayed near 9 to 10 seconds. At 32 the median time of a step grew
+from 0.7 s to 1.9 s: the extra workers waited in the warehouse queue. No statement failed in these runs. This is not a
+promise: another warehouse, size, load or kind of change gives other numbers. Measure on your own warehouse, with your
+own tables, and raise the value only while the time falls.
+
+Running several `ucat` processes with different selectors, as above, still works.

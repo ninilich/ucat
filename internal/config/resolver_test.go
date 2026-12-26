@@ -48,6 +48,27 @@ func TestResolve_warehousePriority(t *testing.T) {
 	}
 }
 
+// apply_parallelism: the target wins over ucat.yml, then ucat.yml, then 1 (the flag is applied by apply).
+func TestResolve_applyParallelism(t *testing.T) {
+	n := func(v int) *int { return &v }
+	for name, tc := range map[string]struct {
+		project, target *int
+		want            int
+	}{
+		"nothing set":               {nil, nil, 1},
+		"only ucat.yml":             {n(2), nil, 2},
+		"only the target":           {nil, n(4), 4},
+		"target wins over ucat.yml": {n(2), n(4), 4},
+		"a target of 1 wins":        {n(8), n(1), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resolved := config.Resolve(config.ProjectConfig{ApplyParallelism: tc.project}, []config.CatalogConfig{mainCatalog()},
+				config.TargetConfig{ApplyParallelism: tc.target}, nil, config.ResolveOptions{})
+			assert.Equal(t, tc.want, resolved.ApplyParallelism)
+		})
+	}
+}
+
 func TestEnvOverrideWarnings(t *testing.T) {
 	ws := func(host, wh string) config.WorkspaceConfig {
 		return config.WorkspaceConfig{Host: host, WarehouseID: wh}

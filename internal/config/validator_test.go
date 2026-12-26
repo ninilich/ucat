@@ -72,45 +72,6 @@ func TestValidateLocal_noErrors(t *testing.T) {
 	assert.Empty(t, diags)
 }
 
-func TestValidateLocal_unknownSchemaRef(t *testing.T) {
-	tbl := config.Table{
-		Name:   "orphan",
-		Schema: "nonexistent",
-		// ResolvedCatalog and ResolvedSchema are empty - resolver couldn't resolve
-	}
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
-	assert.True(t, diags.HasError())
-}
-
-func TestValidateLocal_duplicateTable(t *testing.T) {
-	t1 := resolvedTable("orders")
-	t2 := resolvedTable("orders") // same name, same resolved catalog+schema
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{t1, t2}))
-	assert.True(t, diags.HasError())
-}
-
-func TestValidateLocal_clusteringAndPartitioning(t *testing.T) {
-	tbl := resolvedTable("orders")
-	tbl.Clustering = &config.Clustering{Columns: []string{"id"}}
-	tbl.Partitioning = &config.Partitioning{Columns: []string{litStatus}}
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
-	assert.True(t, diags.HasError())
-}
-
-func TestValidateLocal_clusteringAutoAndColumns(t *testing.T) {
-	tbl := resolvedTable("orders")
-	tbl.Clustering = &config.Clustering{Auto: true, Columns: []string{"id"}}
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
-	assert.True(t, diags.HasError())
-}
-
-func TestValidateLocal_tableNameRequired(t *testing.T) {
-	tbl := resolvedTable("")
-	tbl.Name = ""
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
-	assert.True(t, diags.HasError())
-}
-
 // An empty table file (no name, no schema, no columns) only yields Check 5;
 // the schema-ref and columns checks would cascade off that missing name.
 // This test fails without the fix: the old code emitted 3 diagnostics and the
@@ -158,13 +119,6 @@ func TestValidateLocal_emptyNameWithSchemaStillRequiresColumns(t *testing.T) {
 	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
 	assert.True(t, hasErrorContaining(diags, "table name is required"))
 	assert.True(t, hasErrorContaining(diags, "columns is required"))
-}
-
-func TestValidateLocal_columnNameRequired(t *testing.T) {
-	tbl := resolvedTable("orders")
-	tbl.Columns = []config.Column{{Name: "", Type: typSTRING}}
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{tbl}))
-	assert.True(t, diags.HasError())
 }
 
 func TestValidateLocal_validColumnTypes(t *testing.T) {
@@ -411,52 +365,11 @@ func TestValidateLocal_NameWarnings_AnyWhitespace(t *testing.T) {
 
 // --- duplicate rename_from ---
 
-func renameTable(name, schema, from string) config.Table {
-	t := resolvedTable(name)
-	t.Schema = schema
-	t.ResolvedSchema = schema
-	t.RenameFrom = from
-	return t
-}
-
 func twoSchemaConfig(tables []config.Table) config.ResolvedConfig {
 	cfg := resolvedConfig(tables)
 	cfg.Schemas = append(cfg.Schemas,
 		config.ResolvedSchema{LogicalCatalog: litMain, LogicalSchema: litGold, UCCatalog: litProd, UCSchema: litGold})
 	return cfg
-}
-
-func TestValidateLocal_DuplicateRenameFrom_SameSchema(t *testing.T) {
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{
-		renameTable("a", "silver", "old"),
-		renameTable("b", "silver", "old"),
-	}))
-	assert.True(t, hasErrorContaining(diags, `rename_from "old" is used by both table "a" and table "b"`), "diags: %v", diags)
-}
-
-func TestValidateLocal_DuplicateRenameFrom_DifferentSchemas(t *testing.T) {
-	diags := config.ValidateLocal(twoSchemaConfig([]config.Table{
-		renameTable("a", "silver", "old"),
-		renameTable("b", "gold", "old"),
-	}))
-	assert.False(t, hasErrorContaining(diags, "rename_from"), "diags: %v", diags)
-}
-
-func TestValidateLocal_DuplicateRenameFrom_EmptyIgnored(t *testing.T) {
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{
-		renameTable("a", "silver", ""),
-		renameTable("b", "silver", ""),
-	}))
-	assert.False(t, diags.HasError(), "diags: %v", diags)
-}
-
-func TestValidateLocal_DuplicateRenameFrom_Three(t *testing.T) {
-	diags := config.ValidateLocal(resolvedConfig([]config.Table{
-		renameTable("a", "silver", "old"),
-		renameTable("b", "silver", "old"),
-		renameTable("c", "silver", "old"),
-	}))
-	assert.True(t, hasErrorContaining(diags, `rename_from "old"`), "diags: %v", diags)
 }
 
 // --- rename_from pointing at a table defined in the same schema ---

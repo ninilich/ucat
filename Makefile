@@ -1,4 +1,4 @@
-.PHONY: build test test-smoke test-live lint snapshot clean
+.PHONY: build test test-race test-all test-smoke test-live lint snapshot clean
 
 # Version info for local builds; goreleaser (snapshot/release) sets its own via .goreleaser.yml.
 COMMIT := $(shell c=$$(git rev-parse --short HEAD 2>/dev/null) && { [ -z "$$(git status --porcelain 2>/dev/null)" ] && echo $$c || echo $$c-dirty; } || echo none)
@@ -11,6 +11,18 @@ build:
 test:
 	go test ./...
 
+# The data race detector on every package (timing-ratio tests skip themselves under -race).
+test-race:
+	go test -race -count=1 ./...
+
+# Everything before a pull request, stops at the first failure: gofmt, vet, tests, race, smoke.
+test-all:
+	@out=$$(gofmt -l .); [ -z "$$out" ] || { echo "gofmt needs to run on:"; echo "$$out"; exit 1; }
+	go vet ./...
+	go test -count=1 ./...
+	go test -race -count=1 ./...
+	test-scripts/smoke/run.sh
+
 test-smoke:
 	test-scripts/smoke/run.sh
 
@@ -22,11 +34,9 @@ ifeq ($(CONFIRM),yes)
 else
 	@echo "test-live does NOTHING without CONFIRM=yes."
 	@echo "It would run: test-scripts/live/run.sh (the live scripts are local-only and not part of the repository)."
-	@echo "The scripts create and DROP tables mt_* in a Unity Catalog sandbox from your local target file;"
+	@echo "The scripts create and DROP tables in a Unity Catalog sandbox from your local target file;"
 	@echo "the project itself is only read."
-	@echo "Run:     make test-live CONFIRM=yes"
-	@echo "Options: ONLY=stage1_create (one script), KEEP=1 (do not drop the created tables)."
-	@echo "Separately (not in the default list): ONLY=stages_scale SCALE_N=64 SCALE_P=\"1 2\" - load test, shared warehouse."
+	@echo "Run: make test-live CONFIRM=yes"
 endif
 
 lint:

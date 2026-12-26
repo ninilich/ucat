@@ -129,18 +129,14 @@ func TestDiffSchema_ClusteringFromUCProperty(t *testing.T) {
 	})
 }
 
-// Equal or zero positions keep the order of the API response (stable sort); partition columns too.
+// Equal or zero positions keep the order of the API response (stable sort).
 // 40 columns: sort.Slice would not be stable here (small slices use insertion sort, which is).
 func TestMapTableInfo_StableOrderForEqualPositions(t *testing.T) {
-	var want, wantPart []string
+	var want []string
 	cols := make([]catalog.ColumnInfo, 0, 40)
 	for i := 0; i < 40; i++ {
 		n := fmt.Sprintf("c%02d", (i*7)%40)
-		ci := catalog.ColumnInfo{Name: n, TypeText: typINT, Position: i % 4}
-		if i%3 == 0 {
-			ci.PartitionIndex = 1 + i%2
-		}
-		cols = append(cols, ci)
+		cols = append(cols, catalog.ColumnInfo{Name: n, TypeText: typINT, Position: i % 4})
 	}
 	// expected: by position, response order inside one position
 	for pos := 0; pos < 4; pos++ {
@@ -156,14 +152,7 @@ func TestMapTableInfo_StableOrderForEqualPositions(t *testing.T) {
 		names[i] = c.Name
 	}
 	assert.Equal(t, want, names)
-	for idx := 1; idx <= 2; idx++ {
-		for _, ci := range cols {
-			if ci.PartitionIndex == idx {
-				wantPart = append(wantPart, ci.Name)
-			}
-		}
-	}
-	assert.Equal(t, wantPart, tbl.Partitioning)
+	assert.Nil(t, tbl.Partitioning, "no column carries PartitionIndex")
 
 	// distinct positions still win over response order
 	tbl = mapTableInfo(catalog.TableInfo{Name: "t", Columns: []catalog.ColumnInfo{
@@ -173,14 +162,52 @@ func TestMapTableInfo_StableOrderForEqualPositions(t *testing.T) {
 	assert.Equal(t, "a", tbl.Columns[0].Name)
 }
 
+// partCol is a column as the SDK decoder fills it for a JSON key partition_index (0 included).
+func partCol(name string, idx int) catalog.ColumnInfo {
+	return catalog.ColumnInfo{Name: name, PartitionIndex: idx, ForceSendFields: []string{fldPartitionIndex}}
+}
+
+const fldPartitionIndex = "PartitionIndex"
+
+// partitionColumns: a column is partitioned when the SDK decoder listed PartitionIndex in ForceSendFields
+// (0 included). Mutations caught: `PartitionIndex > 0` instead of ForceSendFields (loses index 0, and
+// the "not a partition column" case below), no sorting, non-stable sort or sort by name (40 columns), nil vs
+// empty slice.
+func TestPartitionColumns(t *testing.T) {
+	pc := partCol
+	plain := func(name string) catalog.ColumnInfo { return catalog.ColumnInfo{Name: name} }
+	assert.Equal(t, []string{"dt"}, partitionColumns([]catalog.ColumnInfo{plain("a"), pc("dt", 0), plain("b")}))
+	assert.Equal(t, []string{"x", "y"}, partitionColumns([]catalog.ColumnInfo{pc("y", 1), plain("n"), pc("x", 0)}))
+	assert.Nil(t, partitionColumns([]catalog.ColumnInfo{plain("a"), plain("b")}))
+	assert.Nil(t, partitionColumns(nil))
+	// pins the decision: presence comes from ForceSendFields, not from the value
+	assert.Nil(t, partitionColumns([]catalog.ColumnInfo{{Name: "v", PartitionIndex: 2}}))
+	assert.Equal(t, []string{"p"}, partitionColumns([]catalog.ColumnInfo{{Name: "v", PartitionIndex: 2}, pc("p", 0)}))
+
+	var in []catalog.ColumnInfo
+	var want []string
+	for i := 0; i < 40; i++ {
+		in = append(in, pc(fmt.Sprintf("c%02d", (i*7)%40), i%2))
+	}
+	for idx := 0; idx < 2; idx++ {
+		for _, c := range in {
+			if c.PartitionIndex == idx {
+				want = append(want, c.Name)
+			}
+		}
+	}
+	assert.Equal(t, want, partitionColumns(in))
+}
+
 // mapTableInfo fills every field of a LiveTable from the SDK description: real names, columns
-// with a plain nullable bool, partitions, clustering and only the user-defined properties.
+// with a plain nullable bool, clustering and only the user-defined properties (partitions: see
+// TestListTables_Partitioning).
 func TestMapTableInfo_FillsLiveTable(t *testing.T) {
 	got := mapTableInfo(catalog.TableInfo{
 		Name: "orders", CatalogName: "prod", SchemaName: "silver", Comment: "the orders",
 		Columns: []catalog.ColumnInfo{
 			{Name: "b", TypeText: "STRING", Position: 1, Nullable: true, Comment: "bee"},
-			{Name: "a", TypeText: "BIGINT", Position: 0, Nullable: false, PartitionIndex: 1},
+			{Name: "a", TypeText: "BIGINT", Position: 0, Nullable: false},
 		},
 		Properties: map[string]string{"clusteringColumns": `[["a"],["b"]]`, "clusteringColumnsIndexed": "x", litTeam: litData},
 	})
@@ -190,9 +217,8 @@ func TestMapTableInfo_FillsLiveTable(t *testing.T) {
 			{Name: "a", Type: "BIGINT", Nullable: false},
 			{Name: "b", Type: "STRING", Comment: "bee", Nullable: true},
 		},
-		Clustering:   []string{"a", "b"},
-		Partitioning: []string{"a"},
-		Properties:   map[string]string{"team": "data"},
+		Clustering: []string{"a", "b"},
+		Properties: map[string]string{"team": "data"},
 	}, got)
 }
 

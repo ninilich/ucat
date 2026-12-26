@@ -2,7 +2,6 @@ package preflight_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,17 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mockBackend is a minimal UCBackend that supports GetTableProperties for preflight tests.
-type mockBackend struct {
-	backendtest.MockUCBackend
-}
-
 var testTablePath = change.TablePath{Catalog: litProd, Schema: litSilver, Name: litOrders}
 
-// newMockWithProps returns a *mockBackend with preset tblproperties for testTablePath.
+// newMockWithProps returns a *countingBackend with preset tblproperties for testTablePath.
 // Uses unquoted "catalog.schema.name" key to match MockUCBackend.GetTableProperties lookup.
-func newMockWithProps(props map[string]string) *mockBackend {
-	m := &mockBackend{}
+func newMockWithProps(props map[string]string) *countingBackend {
+	m := &countingBackend{}
 	if props != nil {
 		key := testTablePath.Catalog + "." + testTablePath.Schema + "." + testTablePath.Name
 		m.TableProperties = map[string]map[string]string{
@@ -263,14 +257,6 @@ func dropErr(table string) string {
 	return `table "` + table + `": column drop "old_col" requires delta.columnMapping.mode: name in tblproperties (this upgrades the table protocol)`
 }
 
-type errPropsBackend struct {
-	backendtest.MockUCBackend
-}
-
-func (e *errPropsBackend) GetTableProperties(_ context.Context, _, _, _ string) (map[string]string, error) {
-	return nil, errors.New("boom")
-}
-
 func dropChange() *change.DropColumnChange {
 	return &change.DropColumnChange{Base: change.Base{Table: testTablePath}, ColumnName: litOldCol}
 }
@@ -337,7 +323,7 @@ func TestDropColumn_LiveMode(t *testing.T) {
 
 func TestDropColumn_BackendError(t *testing.T) {
 	plan := []change.Change{dropChange()}
-	errs := runDefault(plan, &errPropsBackend{})
+	errs := runDefault(plan, &countingBackend{err: errBoom})
 	require.Len(t, errs, 1)
 	assert.True(t, strings.HasPrefix(errs[0], `table "silver.orders": failed to get table properties: `), errs[0])
 }
@@ -359,7 +345,7 @@ func TestColumnMapping_ReadError_RenamedTable(t *testing.T) {
 		&change.RenameTableChange{OldPath: testTablePath, NewName: litOrdersV2},
 		&change.DropColumnChange{Base: change.Base{Table: newPath}, ColumnName: litOldCol},
 	}
-	errs := runDefault(plan, &errPropsBackend{})
+	errs := runDefault(plan, &countingBackend{err: errBoom})
 	require.Len(t, errs, 1)
 	assert.True(t, strings.HasPrefix(errs[0], `table "silver.orders_v2" (read as "silver.orders"): failed to get table properties: `), errs[0])
 }
@@ -498,7 +484,7 @@ func TestPipeline_TwoTables_ErrorsNameOwnTableAndColumn(t *testing.T) {
 	dB, lB := mk("customers", []config.Column{id, {Name: "n", Type: typSTRING}}, []config.Column{id, {Name: litName, Type: typSTRING, RenameFrom: "n"}})
 	dC, lC := mk("ok_table", []config.Column{id, {Name: "gone", Type: typSTRING}}, []config.Column{id})
 
-	mock := &mockBackend{}
+	mock := &countingBackend{}
 	mock.TableProperties = map[string]map[string]string{"prod.silver.ok_table": {"delta.columnMapping.mode": litName}}
 
 	changes, diags := differ.DiffSchema([]config.Table{dA, dB, dC}, []*backend.LiveTable{backendtest.LiveOf(lA), backendtest.LiveOf(lB), backendtest.LiveOf(lC)})
@@ -544,7 +530,7 @@ func TestPipeline_SameShortNameDifferentSchemas_Distinguishable(t *testing.T) {
 	dS, lS := mk("silver", []config.Column{id, {Name: "legacy_s", Type: typSTRING}}, []config.Column{id})
 	dG, lG := mk("gold", []config.Column{id, {Name: "n", Type: "STRING"}}, []config.Column{id, {Name: "name", Type: "STRING", RenameFrom: "n"}})
 
-	mock := &mockBackend{}
+	mock := &countingBackend{}
 	// DiffSchema works per schema (as cmd/pipeline.go does): one call per schema, plan in schema order.
 	chS, diags := differ.DiffSchema([]config.Table{dS}, []*backend.LiveTable{backendtest.LiveOf(lS)})
 	require.False(t, diags.HasError(), "diags: %v", diags)
@@ -574,14 +560,14 @@ func TestColumnMapping_RenameColumn_ReadError_RenamedTable(t *testing.T) {
 		&change.RenameTableChange{OldPath: testTablePath, NewName: litOrdersV2},
 		&change.RenameColumnChange{Base: change.Base{Table: newPath}, OldName: "a", NewName: "b"},
 	}
-	errs := runDefault(plan, &errPropsBackend{})
+	errs := runDefault(plan, &countingBackend{err: errBoom})
 	require.Len(t, errs, 1)
 	assert.Equal(t, `table "silver.orders_v2" (read as "silver.orders"): failed to get table properties: boom`, errs[0])
 }
 
 // Read error for column drop without table rename: no "(read as ...)" part.
 func TestDropColumn_ReadError_NoRename_NoReadAs(t *testing.T) {
-	errs := runDefault([]change.Change{dropChange()}, &errPropsBackend{})
+	errs := runDefault([]change.Change{dropChange()}, &countingBackend{err: errBoom})
 	require.Len(t, errs, 1)
 	assert.Equal(t, `table "silver.orders": failed to get table properties: boom`, errs[0])
 	assert.NotContains(t, errs[0], "read as")
@@ -591,7 +577,7 @@ func TestDropColumn_ReadError_NoRename_NoReadAs(t *testing.T) {
 // schema.table in two catalogs gives identical messages.
 func TestColumnMapping_SameSchemaTableDifferentCatalogs_IdenticalMessages(t *testing.T) {
 	dev := change.TablePath{Catalog: "dev", Schema: litSilver, Name: litOrders}
-	main := change.TablePath{Catalog: "main", Schema: litSilver, Name: "orders"}
+	main := change.TablePath{Catalog: "main", Schema: litSilver, Name: litOrders}
 	plan := []change.Change{
 		&change.DropColumnChange{Base: change.Base{Table: main}, ColumnName: "old_col"},
 		&change.DropColumnChange{Base: change.Base{Table: dev}, ColumnName: "old_col"},
@@ -609,7 +595,7 @@ func TestLabel_NoBackticksNoPreflightPrefix(t *testing.T) {
 		{&change.RenameTableChange{OldPath: testTablePath, NewName: "orders_v2"}, &change.DropColumnChange{Base: change.Base{Table: newPath}, ColumnName: "x"}},
 	}
 	for _, plan := range plans {
-		for _, b := range []backend.UCBackend{newMockWithProps(nil), &errPropsBackend{}} {
+		for _, b := range []backend.UCBackend{newMockWithProps(nil), &countingBackend{err: errBoom}} {
 			for _, s := range runDefault(plan, b) {
 				assert.NotContains(t, s, "`")
 				assert.NotContains(t, s, "preflight:")
@@ -643,59 +629,4 @@ func TestColumnMappingChecker_ForeignChange_Panics(t *testing.T) {
 	assert.Panics(t, func() {
 		(&preflight.ColumnMappingChecker{}).Check(context.Background(), foreignChange{ct: change.AddColumn}, m)
 	})
-}
-
-// countingBackend counts GetTableProperties calls per table.
-type countingBackend struct {
-	backendtest.MockUCBackend
-	calls map[string]int
-}
-
-func (c *countingBackend) GetTableProperties(ctx context.Context, cat, sch, tbl string) (map[string]string, error) {
-	if c.calls == nil {
-		c.calls = map[string]int{}
-	}
-	c.calls[sch+"."+tbl]++
-	return c.MockUCBackend.GetTableProperties(ctx, cat, sch, tbl)
-}
-
-// Several changes of one table read its properties once per Run; each other table once more.
-func TestRun_readsTablePropertiesOncePerTable(t *testing.T) {
-	other := change.TablePath{Catalog: "prod", Schema: "silver", Name: litUsers}
-	drop := func(p change.TablePath, col string) change.Change {
-		return &change.DropColumnChange{Base: change.Base{Table: p}, ColumnName: col}
-	}
-	plan := []change.Change{
-		drop(testTablePath, "a"), drop(testTablePath, "b"), drop(testTablePath, "c"),
-		&change.RenameColumnChange{Base: change.Base{Table: testTablePath}, OldName: "x", NewName: "y"},
-		drop(other, "a"), drop(other, "b"),
-	}
-	b := &countingBackend{}
-	diags := preflight.Run(context.Background(), plan, b, preflight.DefaultCheckers(plan))
-
-	assert.Equal(t, map[string]int{"silver.orders": 1, "silver.users": 1}, b.calls)
-	assert.Len(t, diags, 6, "every change still gets its own diagnostic: no column mapping anywhere")
-
-	// A second Run starts with an empty cache.
-	preflight.Run(context.Background(), plan, b, preflight.DefaultCheckers(plan))
-	assert.Equal(t, map[string]int{"silver.orders": 2, "silver.users": 2}, b.calls)
-}
-
-// A failed read is remembered too: one GET, one error per change.
-func TestRun_readErrorIsCachedPerTable(t *testing.T) {
-	plan := []change.Change{dropChange(), &change.DropColumnChange{Base: change.Base{Table: testTablePath}, ColumnName: "other"}}
-	b := &countingErrBackend{}
-	diags := preflight.Run(context.Background(), plan, b, preflight.DefaultCheckers(plan))
-	assert.Equal(t, 1, b.n)
-	assert.Len(t, diags, 2)
-}
-
-type countingErrBackend struct {
-	backendtest.MockUCBackend
-	n int
-}
-
-func (c *countingErrBackend) GetTableProperties(_ context.Context, _, _, _ string) (map[string]string, error) {
-	c.n++
-	return nil, errors.New("boom")
 }

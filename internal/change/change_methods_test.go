@@ -6,7 +6,6 @@ package change_test
 // SQL escaping is in sql_escaping_test.go.
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/ninilich/ucat/internal/change"
@@ -14,49 +13,24 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// --- RenameTableChange.SQL() full path ---
+// --- RenameTableChange.SQL() ---
 
-// TestRenameTableChange_SQL_FullQualifiedPath verifies that RENAME TO includes the
-// full catalog.schema.name path, not just the bare table name.
-// Databricks SQL syntax: ALTER TABLE cat.sch.old RENAME TO cat.sch.new
-func TestRenameTableChange_SQL_FullQualifiedPath(t *testing.T) {
-	ch := &change.RenameTableChange{
-		OldPath: change.TablePath{Catalog: litCat, Schema: litSch, Name: "old"},
-		NewName: "new",
+// The whole statement: ALTER TABLE <old full path> RENAME TO <catalog.schema.new> - the destination keeps the
+// catalog and schema of the old table (a bare "RENAME TO new" would fail or move the table), every part is quoted.
+func TestRenameTableChange_SQL_Exact(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old  change.TablePath
+		to   string
+		want string
+	}{
+		"short names":      {change.TablePath{Catalog: litCat, Schema: litSch, Name: "old"}, "new", "ALTER TABLE `cat`.`sch`.`old` RENAME TO `cat`.`sch`.`new`"},
+		"realistic names":  {change.TablePath{Catalog: litProd, Schema: litSilver, Name: "orders_old"}, "orders_v2", "ALTER TABLE `prod`.`silver`.`orders_old` RENAME TO `prod`.`silver`.`orders_v2`"},
+		"one-letter names": {change.TablePath{Catalog: "a", Schema: "b", Name: "c"}, "d", "ALTER TABLE `a`.`b`.`c` RENAME TO `a`.`b`.`d`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, (&change.RenameTableChange{OldPath: tc.old, NewName: tc.to}).SQL())
+		})
 	}
-	sql := ch.SQL()
-	assert.Contains(t, sql, "RENAME TO `cat`.`sch`.`new`",
-		"RENAME TO must use full qualified path cat.sch.new, got: %s", sql)
-}
-
-// TestRenameTableChange_SQL_FullPath_DifferentNames verifies the correct full path with
-// a realistic table name.
-func TestRenameTableChange_SQL_FullPath_DifferentNames(t *testing.T) {
-	ch := &change.RenameTableChange{
-		OldPath: change.TablePath{Catalog: litProd, Schema: litSilver, Name: "orders_old"},
-		NewName: "orders_v2",
-	}
-	sql := ch.SQL()
-	assert.Contains(t, sql, "ALTER TABLE `prod`.`silver`.`orders_old`",
-		"ALTER TABLE must reference the old fully-qualified path")
-	assert.Contains(t, sql, "RENAME TO `prod`.`silver`.`orders_v2`",
-		"RENAME TO must contain full qualified destination path")
-}
-
-// TestRenameTableChange_SQL_NotBareNewName verifies that the result does NOT contain
-// a bare (unqualified) "RENAME TO <name>" pattern that omits catalog and schema.
-func TestRenameTableChange_SQL_NotBareNewName(t *testing.T) {
-	ch := &change.RenameTableChange{
-		OldPath: change.TablePath{Catalog: "cat", Schema: "sch", Name: "old"},
-		NewName: "new",
-	}
-	sql := ch.SQL()
-	// The string "RENAME TO new\n" or "RENAME TO new" at end-of-string would indicate
-	// a bare name without catalog/schema.
-	// "RENAME TO cat.sch.new" is correct and will also contain "new", so we check
-	// that the path is fully qualified.
-	assert.Contains(t, sql, "`cat`.`sch`.`new`",
-		"destination must be fully qualified; got: %s", sql)
 }
 
 // --- Describe() column name quoting ---
@@ -109,19 +83,6 @@ func TestRenameColumnChange_Describe_BothNamesInQuotes(t *testing.T) {
 
 var _ interface{} = (*change.RenameTableChange)(nil)
 
-// TestRenameTableChange_SQL_ContainsAlterTable is a basic sanity check that SQL output
-// contains the required ALTER TABLE keyword.
-func TestRenameTableChange_SQL_ContainsAlterTable(t *testing.T) {
-	ch := &change.RenameTableChange{
-		OldPath: change.TablePath{Catalog: "a", Schema: "b", Name: "c"},
-		NewName: "d",
-	}
-	sql := ch.SQL()
-	assert.True(t,
-		strings.Contains(sql, "ALTER TABLE") && strings.Contains(sql, "RENAME TO"),
-		"SQL must contain ALTER TABLE...RENAME TO; got: %s", sql)
-}
-
 // column count in CreateTableChange.Describe() is pluralised.
 func TestCreateTableChange_Describe_ColumnPlural(t *testing.T) {
 	path := change.TablePath{Catalog: litProd, Schema: litSilver, Name: "t"}
@@ -152,7 +113,7 @@ func TestAlterClusteringChange_TableNameAndDescribe(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ch := &change.AlterClusteringChange{Base: change.Base{Table: tbl}, Clustering: tc.c}
-			assert.Equal(t, "`prod`.`silver`.`orders`", ch.TableName())
+			assert.Equal(t, "`prod`.`silver`.`orders`", ch.ObjectName())
 			assert.Equal(t, tc.want, ch.Describe())
 			assert.False(t, ch.IsDestructive())
 		})

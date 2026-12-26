@@ -48,7 +48,7 @@ func pullRich(t *testing.T, args ...string) *backendtest.MockUCBackend {
 	mock := &backendtest.MockUCBackend{}
 	mock.SetFixture(silverRef, []*backend.LiveTable{liveRich(), liveEvents()})
 	useBackend(t, mock)
-	_, err := executeCmd(append([]string{cmdPull, "-t", litDev}, args...)...)
+	_, _, err := executeCmdSplit(append([]string{cmdPull, "-t", litDev}, args...)...)
 	require.NoError(t, err)
 	return mock
 }

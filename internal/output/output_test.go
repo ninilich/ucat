@@ -107,7 +107,7 @@ func TestPrintJSON_validJSON(t *testing.T) {
 	addCol := &change.AddColumnChange{Base: change.Base{Table: testPath}, Column: config.Column{Name: "x", Type: typSTRING}}
 
 	var buf bytes.Buffer
-	err := output.PrintJSON(&buf, []change.Change{addCol})
+	err := output.PrintJSON(&buf, []change.Change{addCol}, output.Scope{})
 	require.NoError(t, err)
 
 	var result map[string]interface{}
@@ -119,7 +119,7 @@ func TestPrintJSON_schema(t *testing.T) {
 	addCol := &change.AddColumnChange{Base: change.Base{Table: testPath}, Column: config.Column{Name: "x", Type: typSTRING}}
 
 	var buf bytes.Buffer
-	err := output.PrintJSON(&buf, []change.Change{addCol})
+	err := output.PrintJSON(&buf, []change.Change{addCol}, output.Scope{})
 	require.NoError(t, err)
 
 	var result map[string]interface{}
@@ -140,7 +140,7 @@ func TestPrintJSON_opNames(t *testing.T) {
 	addCol := &change.AddColumnChange{Base: change.Base{Table: testPath}, Column: config.Column{Name: "x", Type: typSTRING}}
 
 	var buf bytes.Buffer
-	err := output.PrintJSON(&buf, []change.Change{addCol})
+	err := output.PrintJSON(&buf, []change.Change{addCol}, output.Scope{})
 	require.NoError(t, err)
 
 	var result map[string]interface{}
@@ -157,7 +157,7 @@ func TestPrintJSON_destructive(t *testing.T) {
 	dropTbl := &change.DropTableChange{Base: change.Base{Table: testPath}}
 
 	var buf bytes.Buffer
-	err := output.PrintJSON(&buf, []change.Change{addCol, dropTbl})
+	err := output.PrintJSON(&buf, []change.Change{addCol, dropTbl}, output.Scope{})
 	require.NoError(t, err)
 
 	var result map[string]interface{}
@@ -178,7 +178,7 @@ func TestPrintJSON_summaryCount(t *testing.T) {
 	dropTbl := &change.DropTableChange{Base: change.Base{Table: testPath}}
 
 	var buf bytes.Buffer
-	err := output.PrintJSON(&buf, []change.Change{createTbl, dropTbl})
+	err := output.PrintJSON(&buf, []change.Change{createTbl, dropTbl}, output.Scope{})
 	require.NoError(t, err)
 
 	var result map[string]interface{}
@@ -195,7 +195,7 @@ func TestPrintJSON_noRequiresWarehouseKey(t *testing.T) {
 	for name, plan := range map[string][]change.Change{"empty": nil, "non-empty": {addCol}} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			require.NoError(t, output.PrintJSON(&buf, plan))
+			require.NoError(t, output.PrintJSON(&buf, plan, output.Scope{}))
 			var result map[string]interface{}
 			require.NoError(t, json.Unmarshal(buf.Bytes(), &result))
 			assert.NotContains(t, result, "requires_warehouse")
@@ -212,12 +212,15 @@ func TestPrintJSON_ContractV1_Keys(t *testing.T) {
 	renameCol := &change.RenameColumnChange{Base: change.Base{Table: testPath}, OldName: "a", NewName: "b"}
 	dropTbl := &change.DropTableChange{Base: change.Base{Table: testPath}}
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, []change.Change{alterNullable, renameCol, dropTbl}))
+	require.NoError(t, output.PrintJSON(&buf, []change.Change{alterNullable, renameCol, dropTbl}, output.Scope{}))
 
 	var doc map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &doc))
-	assert.Len(t, doc, 3)
+	assert.Len(t, doc, 4)
+	assert.Contains(t, doc, "summary")
 	assert.JSONEq(t, "1", string(doc["schema_version"]))
+	assert.JSONEq(t, `{"tables":null,"unmatched":[]}`, string(doc["scope"]))
+	assert.True(t, strings.HasSuffix(buf.String(), `"scope":{"tables":null,"unmatched":[]}}`+"\n"), "scope is the last field")
 	var changes []map[string]any
 	require.NoError(t, json.Unmarshal(doc["changes"], &changes))
 	require.Len(t, changes, 3)
@@ -246,15 +249,26 @@ func TestPrintJSON_ContractV1_Keys(t *testing.T) {
 
 func TestPrintJSON_EmptyPlan_ExactDocument(t *testing.T) {
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, nil))
-	assert.Equal(t, `{"schema_version":1,"summary":{"add":0,"change":0,"destroy":0},"changes":[]}`+"\n", buf.String())
+	require.NoError(t, output.PrintJSON(&buf, nil, output.Scope{}))
+	assert.Equal(t, `{"schema_version":1,"summary":{"add":0,"change":0,"destroy":0},"changes":[],"scope":{"tables":null,"unmatched":[]}}`+"\n", buf.String())
+
+	// A selection that picked tables is printed as they are; [] (picked nothing) differs from null (all).
+	buf.Reset()
+	scope := output.Scope{Tables: []output.ScopeTable{{Catalog: "c", Schema: "s", Table: "t", File: "tables/s/t.yml"}}}
+	require.NoError(t, output.PrintJSON(&buf, nil, scope))
+	assert.Equal(t, `{"schema_version":1,"summary":{"add":0,"change":0,"destroy":0},"changes":[],`+
+		`"scope":{"tables":[{"catalog":"c","schema":"s","table":"t","file":"tables/s/t.yml"}],"unmatched":[]}}`+"\n", buf.String())
+	buf.Reset()
+	require.NoError(t, output.PrintJSON(&buf, nil, output.Scope{Tables: []output.ScopeTable{}}))
+	assert.Contains(t, buf.String(), `"scope":{"tables":[],"unmatched":[]}`)
+	assert.NotContains(t, buf.String(), `"tables":null`)
 }
 
 // Names with SQL-special characters stay raw in catalog, schema, table and path (quoting belongs to sql).
 func TestPrintJSON_PathIsNotQuoted(t *testing.T) {
 	p := change.TablePath{Catalog: "c`x", Schema: "s", Name: "t"}
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, []change.Change{&change.DropTableChange{Base: change.Base{Table: p}}}))
+	require.NoError(t, output.PrintJSON(&buf, []change.Change{&change.DropTableChange{Base: change.Base{Table: p}}}, output.Scope{}))
 	var doc struct {
 		Changes []struct{ Catalog, Path, SQL string }
 	}
@@ -267,7 +281,7 @@ func TestPrintJSON_PathIsNotQuoted(t *testing.T) {
 // object_type is omitted for an object without a variety; object is always there.
 func TestPrintJSON_ObjectTypeOmittedWhenEmpty(t *testing.T) {
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, []change.Change{noVarietyChange{}}))
+	require.NoError(t, output.PrintJSON(&buf, []change.Change{noVarietyChange{}}, output.Scope{}))
 	assert.Contains(t, buf.String(), `"object":"volume"`)
 	assert.NotContains(t, buf.String(), "object_type")
 }

@@ -235,8 +235,9 @@ func TestPull_Force_NoBackslashInPaths(t *testing.T) {
 			tmpDir := setupTestProject(t)
 			writeFile(t, filepath.Join(tmpDir, "ucat.yml"), "project: p\ntables_dir: "+literal+"\n")
 			useBackend(t, upToDateMock())
-			_, err := executeCmd("pull", "-t", "dev")
+			_, stderr, err := executeCmdSplit("pull", "-t", "dev")
 			require.NoError(t, err)
+			assert.Empty(t, stderr, "a successful command prints nothing on stderr")
 
 			out, err := executeCmd("pull", "-t", "dev", "--force")
 			require.NoError(t, err, out)

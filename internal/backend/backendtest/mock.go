@@ -13,6 +13,14 @@ import (
 type ApplyCall struct {
 	Kind     change.Kind
 	Describe string
+	Table    string // ch.ObjectName(): the old name for a rename
+	Key      string // ch.GroupKey(): the table the steps of one chain share
+}
+
+// errorRule makes the changes it matches fail with err.
+type errorRule struct {
+	match func(change.Change) bool
+	err   error
 }
 
 // MockUCBackend is an in-memory UCBackend for use in L2 tests.
@@ -22,6 +30,10 @@ type MockUCBackend struct {
 	fixtures     map[backend.SchemaRef][]*backend.LiveTable
 	calls        []ApplyCall
 	nextApplyErr error
+	applyHook    func(ctx context.Context, ch change.Change) error
+	errorRules   []errorRule
+	inFlight     int
+	maxInFlight  int
 	warehouseErr error
 	// TableProperties are the live tblproperties by "catalog.schema.table". Like UC they are reported
 	// both by GetTableProperties and, for the tables of a fixture, by ListTables (LiveTable.Properties,
@@ -76,21 +88,75 @@ func (m *MockUCBackend) withProperties(t *backend.LiveTable) *backend.LiveTable 
 	return &c
 }
 
-// ApplyChange records the call and returns any configured error.
-// If SetApplyError was called, the error is returned once and then cleared.
-func (m *MockUCBackend) ApplyChange(_ context.Context, ch change.Change) error {
+// ApplyChange records the call (RecordedCalls lists the calls in the order they entered) and returns
+// the configured error. If SetApplyError was called, the error is returned once and then cleared. Else
+// the first SetApplyErrorFor rule that matches gives its error. Else the hook of SetApplyHook decides;
+// it runs after the mutex is released, so it may block and may call the other methods.
+func (m *MockUCBackend) ApplyChange(ctx context.Context, ch change.Change) error {
+	hook, err := m.enter(ch)
+	defer m.leave()
+	if err != nil || hook == nil {
+		return err
+	}
+	return hook(ctx, ch)
+}
+
+// enter records the call, counts it as in flight and picks the error or the hook for it.
+func (m *MockUCBackend) enter(ch change.Change) (hook func(context.Context, change.Change) error, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, ApplyCall{
 		Kind:     ch.Type(),
 		Describe: ch.Describe(),
+		Table:    ch.ObjectName(),
+		Key:      ch.GroupKey(),
 	})
-	if m.nextApplyErr != nil {
-		err := m.nextApplyErr
-		m.nextApplyErr = nil
-		return err
+	if m.inFlight++; m.inFlight > m.maxInFlight {
+		m.maxInFlight = m.inFlight
 	}
-	return nil
+	if m.nextApplyErr != nil {
+		err = m.nextApplyErr
+		m.nextApplyErr = nil
+		return nil, err
+	}
+	for _, r := range m.errorRules {
+		if r.match(ch) {
+			return nil, r.err
+		}
+	}
+	return m.applyHook, nil
+}
+
+// leave ends the in-flight count of one call.
+func (m *MockUCBackend) leave() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inFlight--
+}
+
+// SetApplyHook installs h: ApplyChange calls it after it recorded the call and released the mutex, and
+// its error is the result of the call (it may block: a gate, a barrier, a delay). nil removes it. A
+// pending SetApplyError is returned before h is called (h is not called then), and so is the error of a
+// matching SetApplyErrorFor rule.
+func (m *MockUCBackend) SetApplyHook(h func(ctx context.Context, ch change.Change) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.applyHook = h
+}
+
+// SetApplyErrorFor makes every ApplyChange for which match returns true fail with err (kept, not
+// consumed; the first registration that matches wins). It is independent of SetApplyError.
+func (m *MockUCBackend) SetApplyErrorFor(match func(change.Change) bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.errorRules = append(m.errorRules, errorRule{match: match, err: err})
+}
+
+// MaxInFlight is the largest number of ApplyChange calls that were running at the same time.
+func (m *MockUCBackend) MaxInFlight() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.maxInFlight
 }
 
 // SetApplyError configures the next single ApplyChange call to return err.

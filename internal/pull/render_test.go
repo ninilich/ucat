@@ -66,3 +66,26 @@ columns:
       nullable: false
 `, string(data))
 }
+
+// A live partitioning is written as a partitioning block, a single column included (catches a render that
+// needs two columns or drops the first one); without partitioning there is no block.
+func TestRenderPartitioningBlock(t *testing.T) {
+	f, _ := pull.ParseFilter("")
+	for name, tc := range map[string]struct {
+		part []string
+		want string
+	}{
+		"single column": {[]string{"dt"}, "partitioning:\n    columns:\n        - dt\n"},
+		"two columns":   {[]string{"dt", "r"}, "partitioning:\n    columns:\n        - dt\n        - r\n"},
+	} {
+		in := backendtest.Live("prod", "s", "t", backendtest.Col("dt", "DATE"), backendtest.Col("r", "INT"))
+		in.Partitioning = tc.part
+		data, _, err := pull.Render(in, "silver", "x.yml", f)
+		require.NoError(t, err, name)
+		assert.Contains(t, string(data), tc.want, name)
+	}
+	in := backendtest.Live("prod", "s", "t", backendtest.Col("dt", "DATE"))
+	data, _, err := pull.Render(in, "silver", "x.yml", f)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "partitioning")
+}

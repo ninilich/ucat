@@ -186,5 +186,9 @@
       "sql": "ALTER TABLE `dev`.`silver`.`t_cols` DROP COLUMN `gone`",
       "destructive": true
     }
-  ]
+  ],
+  "scope": {
+    "tables": null,
+    "unmatched": []
+  }
 }

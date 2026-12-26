@@ -50,8 +50,9 @@ func TestApply_BackendConnectError_ReturnsError(t *testing.T) {
 		return nil, errors.New("connection refused")
 	})
 
-	_, err := executeCmd("apply", "-t", "dev")
+	stdout, _, err := executeCmdSplit("apply", "-t", "dev")
 	require.Error(t, err, "apply must return error when backend connection fails")
+	assert.Empty(t, stdout, "an error is reported on stderr, nothing on stdout")
 	assert.Contains(t, err.Error(), "connection refused",
 		"error must propagate the connection failure message")
 }

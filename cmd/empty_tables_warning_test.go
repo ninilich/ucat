@@ -259,3 +259,68 @@ func TestEmptyTablesWarning_UpperCaseExtensionsCounted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stderr, `no table files (*.yml) found in "tables"; found 2 file(s) named *.yaml or with an upper-case extension (*.YML), which are ignored`)
 }
+
+const pathSharedDir = "../shared"
+
+// --files-from compares the paths of the list with the cleaned tables_dir: ./tables and tables/ are tables.
+// A tables_dir that leaves the project cannot be compared with them: an error (code 1, before UC), but only
+// with the flag; the other commands (and plan without the flag) work as before.
+func TestFilesFrom_TablesDirVariants(t *testing.T) {
+	setup := func(t *testing.T, value, tablesPath string) string {
+		dir := setupTestProject(t)
+		writeFile(t, filepath.Join(dir, "ucat.yml"), "project: p\ntables_dir: '"+value+"'\n")
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(tablesPath), "silver", "orders.yml"), tableYAMLOf("orders", "silver"))
+		return dir
+	}
+	const list = "tables/silver/orders.yml\n"
+	for _, value := range []string{litTables, pathTables, "tables/", `tables\`, `.\tables`} {
+		t.Run("inside "+value, func(t *testing.T) {
+			setup(t, value, "tables")
+			b := useSpy(t, newSpy(nil))
+			stdout, stderr, err := runFilesFrom(t, list, cmdPlan, "-t", litDev, flagJSON)
+			require.NoError(t, err, stderr)
+			assert.Equal(t, listScope([]string{tblSilverOrd}), scopeOf(t, stdout))
+			assert.Empty(t, warningLines(stderr), "the file is recognized: no hint, no unmatched")
+			assert.Len(t, b.listed, 1)
+		})
+	}
+	t.Run("nested tables_dir", func(t *testing.T) {
+		setup(t, "defs/tables", "defs/tables")
+		useSpy(t, newSpy(nil))
+		stdout, stderr, err := runFilesFrom(t, "defs/tables/silver/orders.yml\ntables/silver/orders.yml\n", cmdPlan, "-t", litDev, flagJSON)
+		require.NoError(t, err, stderr)
+		assert.Equal(t, `{"tables":[{"catalog":"dev","schema":"silver","table":"orders","file":"defs/tables/silver/orders.yml"}],"unmatched":[]}`, scopeOf(t, stdout))
+	})
+
+	// the loader shows the value with "/"; "..", and an absolute directory are refused by the loader itself, earlier
+	for value, shown := range map[string]string{pathSharedDir: pathSharedDir, "a/../b": "a/../b", `..\shared`: pathSharedDir} {
+		t.Run("outside "+value, func(t *testing.T) {
+			dir := setup(t, litTables, litTables)
+			writeFile(t, filepath.Join(dir, "ucat.yml"), "project: p\ntables_dir: '"+value+"'\n")
+			for _, args := range [][]string{{cmdPlan, "-t", litDev, flagJSON}, {cmdApply, "-t", litDev, flagAutoApprove, flagJSON}} {
+				b := useSpy(t, newSpy(nil).forbid(t))
+				stdout, _, err := runFilesFrom(t, list, args...)
+				require.Error(t, err, args)
+				assert.Equal(t, 1, codeOf(err))
+				assert.Contains(t, err.Error(), `--files-from requires tables_dir inside the project (got "`+shown+`")`)
+				assert.Empty(t, stdout)
+				b.assertUntouched(t)
+			}
+			// the same project without the flag: tables_dir is read as in 1.2 (an error about the directory is not
+			// this one) and validate does not know the flag at all
+			useSpy(t, newSpy(nil))
+			_, _, err := executeCmdSplit(cmdPlan, "-t", litDev)
+			if err != nil {
+				assert.NotContains(t, err.Error(), "--files-from")
+			}
+		})
+	}
+	t.Run("outside is fine without the flag", func(t *testing.T) {
+		setup(t, pathSharedDir, filepath.Join("..", "shared"))
+		b := useSpy(t, newSpy(nil))
+		stdout, stderr, err := executeCmdSplit(cmdPlan, "-t", litDev, flagJSON)
+		require.NoError(t, err, stderr)
+		assert.Contains(t, stdout, `"op":"create_table"`)
+		assert.Len(t, b.listed, 1)
+	})
+}

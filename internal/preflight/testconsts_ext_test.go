@@ -2,6 +2,8 @@ package preflight_test
 
 // Test literals that recur in this package: one name per value, so a contract string is spelled once.
 const (
+	litDevSilverOrders  = "dev.silver.orders"
+	litProdGoldOrders   = "prod.gold.orders"
 	litFullName         = "full_name"
 	litName             = "name"
 	litNewCol           = "new_col"

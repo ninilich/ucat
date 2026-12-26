@@ -216,6 +216,100 @@ func TestLoadTarget_ok(t *testing.T) {
 	assert.Equal(t, "dev", target.Catalogs["main"].UCName)
 }
 
+// parallelismGood are the values of apply_parallelism that load, with what they mean.
+var parallelismGood = map[string]int{"1": 1, "4": 4, "0x10": 16, "1000000": 1000000}
+
+// parallelismBad are the values that are rejected, each with its text in "(got <v>)".
+var parallelismBad = map[string]string{
+	"0": "0", "-2": "-2", litFraction: litFraction, litFloat4: litFloat4, "1e2": "1e2", litQuoted4: litQuoted4, "'4'": litQuoted4, "abc": `"abc"`,
+	"true": "true", "false": "false", "~": litNullShown, "null": litNullShown, "": litNullShown, "[1]": "a list", "[]": "a list",
+	"{a: 1}": "a mapping", "99999999999999999999": "99999999999999999999",
+}
+
+// checkParallelismFile runs the apply_parallelism cases of ucat.yml or of a target file through load, which
+// writes "<yml>" after one line of its own (so the key is on line 2) and returns the value it read.
+func checkParallelismFile(t *testing.T, load func(t *testing.T, yml string) (*int, diag.Diagnostics), file string) {
+	t.Helper()
+	for v, want := range parallelismGood {
+		got, diags := load(t, "apply_parallelism: "+v+"\n")
+		require.False(t, diags.HasError(), "%q: %v", v, diags)
+		require.NotNil(t, got, v)
+		assert.Equal(t, want, *got, v)
+	}
+	for v, shown := range parallelismBad {
+		_, diags := load(t, "apply_parallelism: "+v+"\n")
+		require.Len(t, diags, 1, "%q: one diagnostic: %v", v, diags)
+		assert.Equal(t, diag.Error, diags[0].Severity, v)
+		assert.Equal(t, "apply_parallelism must be a whole number of 1 or more (got "+shown+")", diags[0].Summary, v)
+		assert.Equal(t, file+":2", diags[0].Location, v)
+	}
+	got, diags := load(t, "x-n: &n 2\napply_parallelism: *n\n") // an alias of a whole number is a whole number
+	require.False(t, diags.HasError(), diags)
+	require.NotNil(t, got)
+	assert.Equal(t, 2, *got)
+	got, diags = load(t, "x-defaults:\n  apply_parallelism: 0\n") // only the top-level key counts
+	require.False(t, diags.HasError(), diags)
+	assert.Nil(t, got, "no key: not set")
+	got, diags = load(t, "x-a: 1\n")
+	require.False(t, diags.HasError(), diags)
+	assert.Nil(t, got)
+	checkParallelismMerge(t, load, file)
+}
+
+// checkParallelismMerge runs the cases of apply_parallelism given through a "<<" merge key: it is read as a
+// literal key, an explicit key wins over a merged one, and a nested key is not the setting. The anchor is on
+// line 2, so a merged value is located there.
+func checkParallelismMerge(t *testing.T, load func(t *testing.T, yml string) (*int, diag.Diagnostics), file string) {
+	t.Helper()
+	anchor := func(body string) string { return "x-d: &d " + body + "\n" }
+	for _, merge := range []string{"<<: *d\n", "<<: [*d]\n", "<<: [*d, *d]\n"} {
+		for v, shown := range map[string]string{"0": "0", "-3": "-3", litFloat4: litFloat4, litFraction: litFraction} {
+			_, diags := load(t, anchor("{apply_parallelism: "+v+"}")+merge)
+			require.Len(t, diags, 1, "%q %q: one diagnostic: %v", merge, v, diags)
+			assert.Equal(t, "apply_parallelism must be a whole number of 1 or more (got "+shown+")", diags[0].Summary, v)
+			assert.Equal(t, file+":2", diags[0].Location, merge+v)
+		}
+		got, diags := load(t, anchor("{apply_parallelism: 4}")+merge)
+		require.False(t, diags.HasError(), "%q: %v", merge, diags)
+		require.NotNil(t, got, merge)
+		assert.Equal(t, 4, *got, merge)
+		got, diags = load(t, anchor("{apply_parallelism: 0}")+merge+"apply_parallelism: 3\n") // explicit valid wins
+		require.False(t, diags.HasError(), "%q: %v", merge, diags)
+		require.NotNil(t, got, merge)
+		assert.Equal(t, 3, *got, merge)
+		_, diags = load(t, anchor("{apply_parallelism: 4}")+merge+"apply_parallelism: "+litFraction+"\n") // explicit invalid: its own error
+		require.Len(t, diags, 1, "%q: %v", merge, diags)
+		assert.Equal(t, "apply_parallelism must be a whole number of 1 or more (got "+litFraction+")", diags[0].Summary, merge)
+		assert.Equal(t, file+":4", diags[0].Location, merge)
+		for _, yml := range []string{
+			anchor("{x-a: 1}") + merge,                                // the anchor has no such key
+			"x-d: &d\n  x-outer:\n    apply_parallelism: 0\n" + merge, // nested in the merged mapping
+			"x-d: &d {apply_parallelism: 0}\nx-other:\n  <<: *d\n",    // merged under another key
+		} {
+			got, diags = load(t, yml)
+			require.False(t, diags.HasError(), "%q: %v", yml, diags)
+			assert.Nil(t, got, yml)
+		}
+	}
+}
+
+// apply_parallelism of a target file: the same values and errors as in ucat.yml, located in targets/dev.yml.
+func TestLoadTarget_ApplyParallelism(t *testing.T) {
+	checkParallelismFile(t, func(t *testing.T, yml string) (*int, diag.Diagnostics) {
+		root := t.TempDir()
+		writeFile(t, root, "targets/dev.yml", "workspace: {}\n"+yml)
+		cfg, diags := config.LoadTarget(root, "dev")
+		return cfg.ApplyParallelism, diags
+	}, "targets/dev.yml")
+	// the key is not mixed up with the project's: a target without it does not read the one of ucat.yml
+	root := t.TempDir()
+	writeFile(t, root, "ucat.yml", "project: p\napply_parallelism: 3\n")
+	writeFile(t, root, "targets/dev.yml", "workspace: {}\n")
+	cfg, diags := config.LoadTarget(root, "dev")
+	require.False(t, diags.HasError(), diags)
+	assert.Nil(t, cfg.ApplyParallelism)
+}
+
 func TestLoadTarget_missing(t *testing.T) {
 	root := testdataPath("project-ok")
 	_, diags := config.LoadTarget(root, "nonexistent")
@@ -615,6 +709,14 @@ func TestLoadProject_Fields(t *testing.T) {
 		assert.Equal(t, `new_column_position must be "end" or "declared" (got "`+v+`")`, diags[0].Summary)
 		assert.Equal(t, locYml2, diags[0].Location)
 	}
+
+	// apply_parallelism: a whole number of 1 or more is read as written; everything else is one error
+	checkParallelismFile(t, func(t *testing.T, yml string) (*int, diag.Diagnostics) {
+		root := t.TempDir()
+		writeFile(t, root, "ucat.yml", "project: p\n"+yml)
+		cfg, diags := config.LoadProject(root)
+		return cfg.ApplyParallelism, diags
+	}, "ucat.yml")
 
 	// pull_tblproperties: valid lists and the absent key
 	for yml, want := range map[string][]string{

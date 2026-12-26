@@ -90,7 +90,7 @@ Add or edit a table file under `tables/` (the fields are in [Table YAML](table-y
 
 ```bash
 ucat plan -t dev      # reads Unity Catalog and prints what apply would run; nothing is changed
-ucat apply -t dev     # runs the changes one by one on the warehouse
+ucat apply -t dev     # runs the changes on the warehouse, one at a time by default
 ```
 
 Add `--show-sql` to `plan` to see the SQL of each change. A plan with a destructive change (drop table, drop column)

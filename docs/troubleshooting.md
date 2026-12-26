@@ -148,6 +148,19 @@ operation in [Authentication](authentication.md#minimum-permissions).
 `validate -t` fails with `live validation failed for schema <catalog>.<schema>`. ucat does not create schemas: create
 the schema in Unity Catalog first.
 
+## `--files-from` warnings and errors
+
+- `<path> is in the file list but defines no table`: the path is inside `tables_dir` but no table file has that name. Check
+  the spelling; a `.yaml` or upper-case `.YML` file is not read (only `*.yml`). A deleted file shows up this way, so use
+  `git diff --diff-filter=d`. The path is also in `scope.unmatched` of `--json`. On macOS and Windows the letter case of
+  the path must be that of the file on disk.
+- `none of the N paths in the file list is a file of the project`: the paths are not relative to the project root.
+  Run ucat from the project root and use `git diff --relative` when the project is in a subdirectory of the repository.
+- `the file list ... is not UTF-8 text`: the file is UTF-16 (PowerShell `>`); write it in UTF-8.
+- `the path starts with a quote`: git quoted a name with special characters; use `git -c core.quotePath=false`.
+- `--files-from requires tables_dir inside the project`: `tables_dir` has `..` or is outside the project.
+- `apply --files-from - needs --auto-approve`: stdin carries the list, so it cannot answer the prompt; pass a file instead.
+
 ## `--schema` or `--table` matches nothing
 
 The selectors take the logical names of the YAML, without regard to case. The error lists what is available.

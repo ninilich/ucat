@@ -7,10 +7,12 @@ const (
 	litName           = "name"
 	litNew            = "new"
 	litOld            = "old"
+	litOther          = "other"
 	litSch            = "sch"
 	litTbl            = "tbl"
 	litUserName       = "user_name"
 	propColumnMapping = "delta.columnMapping.mode"
+	typBIGINT         = "BIGINT"
 	typINT            = "INT"
 	typSTRING         = "STRING"
 )

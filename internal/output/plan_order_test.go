@@ -51,12 +51,12 @@ func printPlan(plan []change.Change) string {
 	return buf.String()
 }
 
-// planKeyOf is the expected group key: the NEW full path for renames, TableName() otherwise.
+// planKeyOf is the expected group key: the NEW full path for renames, ObjectName() otherwise.
 func planKeyOf(ch change.Change) string {
 	if r, ok := ch.(*change.RenameTableChange); ok {
 		return change.TablePath{Catalog: r.OldPath.Catalog, Schema: r.OldPath.Schema, Name: r.NewName}.FullName()
 	}
-	return ch.TableName()
+	return ch.ObjectName()
 }
 
 // entries flattens PrintPlan output (without the summary) into "H:<table>" and "R:<description>" items.
@@ -113,6 +113,14 @@ func TestPrintPlanOrder_RenameSetPropsAddColumnOneHeader(t *testing.T) {
 	assert.Contains(t, out, `add column "c"`)
 	assert.Less(t, strings.Index(out, "rename table"), strings.Index(out, "set 1 tblproperties"))
 	assert.Less(t, strings.Index(out, "set 1 tblproperties"), strings.Index(out, "add column"))
+
+	// One header means one GroupKey: the plan grouping and the parallel chain use the same key, so the rename
+	// and the later steps of the table are chained in apply. Mutation caught: rename keyed by the old name.
+	for _, ch := range plan {
+		assert.Equal(t, newPath.FullName(), ch.GroupKey(), "%s", ch.Describe())
+	}
+	g := planner.BuildGraph(plan)
+	assert.Equal(t, []planner.Node{{Step: 1}, {Step: 2, Deps: []int{0}}, {Step: 3, Deps: []int{1}}}, g.Nodes)
 }
 
 func TestPrintPlanOrder_RenameOnly(t *testing.T) {
@@ -136,9 +144,9 @@ func TestPrintPlanOrder_InterleavedTablesFollowPlanOrder(t *testing.T) {
 		addCol(b, "y"),
 	})
 	// Planner: add a.x, add b.y (group 2), then drop a.old (group 4).
-	require.Equal(t, a.FullName(), plan[0].TableName())
-	require.Equal(t, b.FullName(), plan[1].TableName())
-	require.Equal(t, a.FullName(), plan[2].TableName())
+	require.Equal(t, a.FullName(), plan[0].ObjectName())
+	require.Equal(t, b.FullName(), plan[1].ObjectName())
+	require.Equal(t, a.FullName(), plan[2].ObjectName())
 
 	out := printPlan(plan)
 	assert.Equal(t, []string{
@@ -259,7 +267,7 @@ func TestPrintJSON_RenameTable(t *testing.T) {
 	plan := planOf(t, []change.Change{renameTbl(old, "new_name"), addCol(tp("sch", "new_name"), "c")})
 
 	var buf bytes.Buffer
-	require.NoError(t, output.PrintJSON(&buf, plan))
+	require.NoError(t, output.PrintJSON(&buf, plan, output.Scope{}))
 	var res struct {
 		Changes []struct {
 			Op           string `json:"op"`

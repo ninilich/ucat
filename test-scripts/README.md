@@ -16,7 +16,7 @@ These run in CI on every pull request.
 
 ## live/
 
-End-to-end scenarios against a real Unity Catalog sandbox: create, change, rename and drop tables, `pull`, interrupts, and so on. They exist to catch behavior that only a real workspace shows (SQL warehouse responses, Unity Catalog defaults, permissions).
+End-to-end scenarios against a real Unity Catalog sandbox: create, change and drop tables, `pull`, `--files-from`, parallel apply, interrupts, and so on. They exist to catch behavior that only a real workspace shows (SQL warehouse responses, Unity Catalog defaults, permissions).
 
 The scripts depend on one maintainer's private workspace, so they are **not** in the repository: everything under `live/` except `.gitkeep` is ignored by git. `make test-live` prints an instruction and does nothing unless run with `CONFIRM=yes`.
 

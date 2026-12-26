@@ -1,8 +1,10 @@
 // Package testenv isolates the tests from the developer's environment: the variables the Databricks
 // SDK and ucat read (DATABRICKS_*, ARM_*, AZURE_*) and the profile file in the home directory must not
-// change a test result. It is called from the TestMain of every package whose tests build a
-// backend or load a project (cmd, internal/config, internal/uc); a test that needs a variable sets it
-// itself with t.Setenv.
+// change a test result. Clear is called from the TestMain of every package whose tests build a backend
+// or read the profile file (cmd, internal/uc, and through RunMain internal/config and internal/differ);
+// a test that needs a variable sets it itself with t.Setenv. The package also holds AssertGolden (the one
+// golden-file helper, UCAT_UPDATE_GOLDEN=1 rewrites the files) and RaceEnabled (true under -race, to skip
+// the tests that compare timings).
 package testenv
 
 import (

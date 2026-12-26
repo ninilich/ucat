@@ -128,6 +128,14 @@ diags: none
 == clustering same set other order and case
 changes: none
 diags: none
+== clustering auto unchanged
+changes: none
+diags: none
+== clustering auto to columns
+change 0: alter_clustering destructive=false table=`prod`.`silver`.`orders`
+  describe: set clustering by (id, name)
+  sql: "ALTER TABLE `prod`.`silver`.`orders` CLUSTER BY (`id`, `name`)"
+diags: none
 == clustering keep nested
 changes: none
 diags: none
@@ -167,6 +175,9 @@ diags: none
 change 0: alter_table_comment destructive=false table=`prod`.`silver`.`orders`
   describe: unset comment
   sql: "COMMENT ON TABLE `prod`.`silver`.`orders` IS NULL"
+diags: none
+== table comment unchanged
+changes: none
 diags: none
 == new not null column
 changes: none

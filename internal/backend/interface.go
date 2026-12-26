@@ -29,7 +29,9 @@ type UCBackend interface {
 	// LiveTable.IsManagedDelta tells the ones ucat manages.
 	ListTables(ctx context.Context, schema SchemaRef) ([]*LiveTable, error)
 
-	// ApplyChange executes a single Change against UC.
+	// ApplyChange executes a single Change against UC. With apply_parallelism above 1 it is called from
+	// several goroutines at the same time (for changes of different tables), so an implementation must be
+	// safe for concurrent use.
 	// v1: all changes via SQL Statement Execution API.
 	// v2: REST for DROP; SQL for CREATE/ALTER.
 	ApplyChange(ctx context.Context, ch change.Change) error

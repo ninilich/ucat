@@ -1,18 +1,16 @@
 package differ_test
 
 // Characterization (golden) tests for Diff and DiffSchema: they pin the whole result (the list of
-// changes with the operation name (Type().Op()), TableName, Describe, SQL and the diagnostics with their order, severity, text and
+// changes with the operation name (Type().Op()), ObjectName, Describe, SQL and the diagnostics with their order, severity, text and
 // location), so a refactoring of Diff cannot silently change anything observable. SQL per change type
 // is in sql_golden_test.go; here the subject is the Diff result as a whole.
 //
 // Regenerate after an intended change:
 //
-//	go test ./internal/differ -run 'TestDiff_Golden|TestDiffSchema_Golden' -update
+//	UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run 'TestDiff_Golden|TestDiffSchema_Golden'
 
 import (
-	"flag"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,22 +21,14 @@ import (
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
 	"github.com/ninilich/ucat/internal/differ"
-	"github.com/stretchr/testify/assert"
+	"github.com/ninilich/ucat/internal/testenv"
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite golden files")
-
+// assertGolden compares got with testdata/<name>; UCAT_UPDATE_GOLDEN=1 rewrites the file.
 func assertGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", name)
-	if *update {
-		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
-		return
-	}
-	want, err := os.ReadFile(path)
-	require.NoError(t, err, "missing golden file; run with -update")
-	assert.Equal(t, string(want), got, "golden mismatch for %s (run with -update if the change is intended)", name)
+	testenv.AssertGolden(t, filepath.Join("testdata", name), got)
 }
 
 // formatResult renders changes (one line each) and diagnostics (severity|summary|location).
@@ -48,7 +38,7 @@ func formatResult(changes []change.Change, ds diag.Diagnostics) string {
 		b.WriteString("changes: none\n")
 	}
 	for i, c := range changes {
-		fmt.Fprintf(&b, "change %d: %s destructive=%v table=%s\n", i, c.Type().Op(), c.IsDestructive(), c.TableName())
+		fmt.Fprintf(&b, "change %d: %s destructive=%v table=%s\n", i, c.Type().Op(), c.IsDestructive(), c.ObjectName())
 		fmt.Fprintf(&b, "  describe: %s\n", c.Describe())
 		fmt.Fprintf(&b, "  sql: %q\n", c.SQL())
 	}
@@ -173,6 +163,13 @@ func diffScenarios() []diffScenario {
 				withCols(t)
 				t.Clustering = &config.Clustering{Columns: []string{"id", litName}}
 			})},
+		{"clustering auto unchanged", gdTable("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} }),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} })},
+		{"clustering auto to columns", gdTable("orders", func(t *config.Table) {
+			withCols(t)
+			t.Clustering = &config.Clustering{Columns: []string{"id", litName}}
+		}),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Auto: true} })},
 		{"clustering keep nested", gdTable("orders", withCols),
 			gdLive("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Columns: []string{litAB}} })},
 		{"clustering nested replaced by columns", gdTable("orders", func(t *config.Table) { withCols(t); t.Clustering = &config.Clustering{Columns: []string{"id"}} }),
@@ -196,6 +193,8 @@ func diffScenarios() []diffScenario {
 			gdLive("orders", func(t *config.Table) { withCols(t); t.TblProperties = map[string]*string{"k": nil} })},
 		{"table comment set", gdTable("orders", func(t *config.Table) { withCols(t); t.Comment = "it's new" }), gdLive("orders", withCols)},
 		{"table comment unset", gdTable("orders", withCols), gdLive("orders", func(t *config.Table) { withCols(t); t.Comment = litOld })},
+		{"table comment unchanged", gdTable("orders", func(t *config.Table) { withCols(t); t.Comment = "hello" }),
+			gdLive("orders", func(t *config.Table) { withCols(t); t.Comment = "hello" })},
 		{"new not null column", gdTable("orders", func(t *config.Table) {
 			t.Columns = append(append([]config.Column{}, baseCols...), config.Column{Name: "req", Type: typINT, Nullable: gdBool(false)}, config.Column{Name: "req2", Type: typINT, Nullable: gdBool(false)})
 		}), gdLive("orders", withCols)},
@@ -234,7 +233,7 @@ func diffScenarios() []diffScenario {
 }
 
 // TestDiff_GoldenAll pins the result of Diff on a representative set of scenarios.
-// Update: go test ./internal/differ -run TestDiff_GoldenAll -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run TestDiff_GoldenAll
 func TestDiff_GoldenAll(t *testing.T) {
 	render := func() string {
 		var b strings.Builder
@@ -300,6 +299,11 @@ func schemaScenarios() []schemaScenario {
 			gdTable("b", func(t *config.Table) { t.Columns = cols; t.Comment = "b" }),
 		}, []*backend.LiveTable{gdLive("a", wc), gdLive("b", wc)}},
 		{"all tables new", []config.Table{gdTable("t2", wc), gdTable("t1", wc)}, nil},
+		// the new NOT NULL error of a renamed table: found through rename_from, labelled with the NEW name
+		{"rename_from not renamed yet plus new not null column", []config.Table{gdTable("new", func(t *config.Table) {
+			t.Columns = gdCols(config.Column{Name: "id", Type: typBIGINT}, config.Column{Name: "n", Type: typINT, Nullable: gdBool(false)})
+			t.RenameFrom = litOld
+		})}, []*backend.LiveTable{gdLive("old", func(t *config.Table) { t.Columns = gdCols(config.Column{Name: "id", Type: typBIGINT}) })}},
 		// the DiffSchema rename warning comes before the diagnostics of Diff for the same table
 		{"rename_from after apply plus partitioning warning", []config.Table{gdTable("new", func(t *config.Table) {
 			t.Columns = cols
@@ -315,7 +319,7 @@ func schemaScenarios() []schemaScenario {
 
 // TestDiffSchema_GoldenAll pins DiffSchema: lookup by name and rename_from, warnings, change order
 // across tables (the input order of the desired tables).
-// Update: go test ./internal/differ -run TestDiffSchema_GoldenAll -update
+// Update: UCAT_UPDATE_GOLDEN=1 go test ./internal/differ -run TestDiffSchema_GoldenAll
 func TestDiffSchema_GoldenAll(t *testing.T) {
 	render := func() string {
 		var b strings.Builder

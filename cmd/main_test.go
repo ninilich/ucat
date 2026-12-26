@@ -12,8 +12,7 @@ import (
 
 // TestMain isolates the tests from DATABRICKS_*, ARM_* and AZURE_* of the environment (see testenv).
 func TestMain(m *testing.M) {
-	testenv.Clear()
-	os.Exit(m.Run())
+	os.Exit(testenv.RunMain(m, "testdata"))
 }
 
 // The environment the tests run in has no DATABRICKS_*, ARM_* and AZURE_* variable and no readable

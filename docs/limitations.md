@@ -39,7 +39,15 @@ ucat manages **managed tables** of Unity Catalog:
 9. **Properties are one-way, comments and nullability are authoritative, column order is not managed.**
    A new column goes where `new_column_position` says (see [Project layout](project-layout.md)). See
    [Gotchas](concepts.md#gotchas).
-10. **`apply` is sequential.** One statement at a time. See [CI/CD](ci-cd.md#large-projects) for large projects.
+10. **`apply` runs one statement at a time by default.** `apply_parallelism` (ucat 1.3.0 or newer) or `--parallelism N`
+    runs several at once for different tables; the changes of one table keep their order. The gain is limited by the
+    warehouse: in our example runs the time stopped falling at about 16 workers, and more workers only queue on the
+    warehouse. A statement sent twice after a network error of the SDK is possible in theory; we did not confirm it in our
+    runs. A second Ctrl+C or SIGTERM ends the process at once; statements already sent still finish on the warehouse, so run
+    `ucat plan` afterwards. See [CI/CD](ci-cd.md#parallel-apply) and [CI/CD](ci-cd.md#large-projects).
+    `--files-from` compares only the listed tables: a table whose file is not in the list is not looked at, a live table
+    that is not in the YAML is never touched, and a deleted file is not detected. ucat still reads every managed table of
+    each schema that has a selected table. See [Commands](commands.md#file-lists).
 11. **Names.** Unity Catalog allows names of up to 255 characters, without periods, spaces, slashes or control
     characters, and stores them in lower case ([naming rules](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-names)).
     ucat adds two rules of its own: logical names (catalog, schema, target) use only letters, digits, `_` and `-`,

@@ -93,4 +93,130 @@ run pull -t dev --tblproperties none,x
 expect_exit "v120 pull --tblproperties none,x" 1
 expect_out "v120 pull --tblproperties none,x" '--tblproperties: "none" cannot be combined with other masks'
 
+# ---------------------------------------------------------------- v1.3.0 --files-from
+# The host is smoke.invalid and does not resolve: exit 0 of a run that selects nothing proves that
+# UC was not touched (no connection is made). A list with ucat.yml is NOT used here: it compares the
+# whole project and connects.
+new_project files_from
+printf 'name: orders\nschema: demo_schema\ncolumns:\n  - name: id\n    type: BIGINT\n' >tables/demo_schema/orders.yml
+printf 'tables/demo_schema/orders.yml\n' >changed.txt
+# combinations and input errors come first, also without -t
+run plan --files-from changed.txt --schema demo_schema
+expect_exit "files-from + --schema" 1
+expect_out "files-from + --schema" '--files-from cannot be combined with --schema or --table'
+run apply --files-from changed.txt --table orders --auto-approve
+expect_exit "files-from + --table" 1
+expect_out "files-from + --table" '--files-from cannot be combined with --schema or --table'
+run plan -t dev --files-from ''
+expect_exit "files-from empty path" 1
+expect_out "files-from empty path" '--files-from needs a file path'
+run plan -t dev --files-from missing-list.txt
+expect_exit "files-from missing file" 1
+expect_out "files-from missing file" 'failed to read the file list "missing-list.txt"'
+run validate --files-from changed.txt
+expect_exit "validate --files-from" 1
+expect_out "validate --files-from" 'unknown flag: --files-from'
+run_stdin "x" apply -t dev --files-from -
+expect_exit "apply files-from - needs approve" 1
+expect_out "apply files-from - needs approve" 'apply --files-from - needs --auto-approve'
+# an empty list: exit 0, "No changes", no network
+run_stdin "" plan -t dev --files-from -
+expect_exit "empty list plan" 0
+expect_out "empty list plan" 'No changes. Infrastructure is up-to-date.'
+expect_out "empty list plan" '--files-from: no tables selected; nothing is compared'
+expect_not_out "empty list plan" 'warning: --files-from'
+run_stdin "" plan -t dev --files-from - --json
+expect_exit "empty list plan --json" 0
+expect_out "empty list plan --json" '"scope":{"tables":[],"unmatched":[]}'
+run_stdin "" plan -t dev --files-from - --detailed-exitcode
+expect_exit "empty list --detailed-exitcode" 0
+run_stdin "" apply -t dev --files-from - --auto-approve
+expect_exit "empty list apply" 0
+expect_out "empty list apply" 'No changes'
+printf '\n\n' >empty.txt
+run apply -t dev --files-from empty.txt
+expect_exit "empty list apply from a file" 0
+expect_out "empty list apply from a file" 'No changes'
+# nothing in the list is a project file: exit 0 and a hint
+run_stdin $'README.md\n' plan -t dev --files-from -
+expect_exit "files-from hint" 0
+expect_out "files-from hint" 'none of the 1 paths in the file list is a file of the project'
+expect_out "files-from hint" 'git diff --relative'
+# a YAML file that defines no table
+run_stdin $'tables/demo_schema/typo.yml\n' plan -t dev --files-from -
+expect_exit "files-from typo" 0
+expect_out "files-from typo" 'tables/demo_schema/typo.yml is in the file list but defines no table'
+run_stdin $'tables/demo_schema/typo.yml\n' plan -t dev --files-from - --json
+expect_exit "files-from typo --json" 0
+expect_out "files-from typo --json" '"scope":{"tables":[],"unmatched":["tables/demo_schema/typo.yml"]}'
+run_stdin $'tables/demo_schema/typo.yaml\n' plan -t dev --files-from -
+expect_out "files-from .yaml" '(only *.yml files are read)'
+# README and notes in tables_dir are ignored silently
+run_stdin $'tables/README.md\n' plan -t dev --files-from -
+expect_exit "files-from README" 0
+expect_not_out "files-from README" 'warning: tables/README.md'
+expect_not_out "files-from README" 'none of the'
+# BOM + CRLF list: normalized, the same result as a clean list (the typo is found)
+printf '\xEF\xBB\xBFtables/demo_schema/typo.yml\r\n' >bom.txt
+run plan -t dev --files-from bom.txt
+expect_exit "files-from BOM+CRLF" 0
+expect_out "files-from BOM+CRLF" 'warning: tables/demo_schema/typo.yml is in the file list but defines no table'
+# UTF-16 (NUL bytes) and a quoted line are errors
+printf 'a\0b' >utf16.txt
+run plan -t dev --files-from utf16.txt
+expect_exit "files-from UTF-16" 1
+expect_out "files-from UTF-16" 'is not UTF-8 text (it contains NUL bytes'
+printf '"tables/demo_schema/\xc3\xbc.yml"\n' >quoted.txt
+run plan -t dev --files-from quoted.txt
+expect_exit "files-from quoted line" 1
+expect_out "files-from quoted line" 'the path starts with a quote'
+# tables_dir outside the project: --files-from is refused, validate goes on as before
+printf 'project: smoke\ntables_dir: ../shared\n' >ucat.yml
+run plan -t dev --files-from changed.txt
+expect_exit "files-from tables_dir outside" 1
+expect_out "files-from tables_dir outside" '--files-from requires tables_dir inside the project (got "../shared")'
+run validate
+expect_not_out "tables_dir outside, validate" '--files-from'
+
+# ---------------------------------------------------------------- v1.3.0 --parallelism
+# The flag exists only on apply and is checked first: before the project is read and before any
+# connection (the host does not resolve, so a run that got past the check would fail otherwise).
+new_project parallelism
+PAR_MSG='--parallelism must be a whole number of 1 or more'
+run apply -t dev --parallelism 0
+expect_exit "parallelism 0" 1
+expect_out "parallelism 0" "Error: $PAR_MSG (got 0)"
+run apply -t dev --parallelism -1 --auto-approve
+expect_exit "parallelism -1" 1
+expect_out "parallelism -1" "Error: $PAR_MSG (got -1)"
+run apply -t dev --parallelism -1 --json
+expect_exit "parallelism -1 --json" 1
+if [ -z "$OUT" ]; then _pass "parallelism -1 --json" "stdout is empty"; else _fail "parallelism -1 --json" "stdout is empty"; fi
+run apply --parallelism 0
+expect_exit "parallelism 0 without -t" 1
+expect_out "parallelism 0 without -t" "Error: $PAR_MSG (got 0)"
+run apply -t dev --parallelism abc
+expect_exit "parallelism abc" 1
+expect_out "parallelism abc" 'invalid argument "abc" for "--parallelism" flag'
+run apply -t dev --parallelism 2.5
+expect_exit "parallelism 2.5" 1
+expect_out "parallelism 2.5" 'invalid argument "2.5" for "--parallelism" flag'
+# the flag is not on the other commands
+for c in plan validate "pull -t dev" "drop -t dev" init version; do
+  # shellcheck disable=SC2086
+  run $c --parallelism 2
+  expect_exit "$c --parallelism" 1
+  expect_out "$c --parallelism" 'unknown flag: --parallelism'
+done
+# help: only apply mentions it
+run apply --help
+expect_exit "apply --help" 0
+expect_out "apply --help" '--parallelism'
+for c in plan validate pull drop init version; do
+  run "$c" --help
+  expect_not_out "$c --help" '--parallelism'
+done
+run --help
+expect_not_out "root --help" '--parallelism'
+
 summary

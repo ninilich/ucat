@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/ninilich/ucat/internal/backend/backendtest"
-	"github.com/ninilich/ucat/internal/change"
 	"github.com/ninilich/ucat/internal/config"
 	"github.com/ninilich/ucat/internal/diag"
 	"github.com/ninilich/ucat/internal/differ"
@@ -84,21 +83,4 @@ func TestDiff_nullableFlip_existingColumn(t *testing.T) {
 	require.Len(t, changes, 2)
 	assert.Contains(t, changes[0].SQL(), "ALTER COLUMN `a` SET NOT NULL")
 	assert.Contains(t, changes[1].SQL(), "ALTER COLUMN `b` DROP NOT NULL")
-}
-
-func TestAddColumnChange_SQL_neverNotNull(t *testing.T) {
-	for _, n := range []*bool{nil, boolPtr(true), boolPtr(false)} {
-		ch := &change.AddColumnChange{Base: change.Base{Table: change.TablePath{Catalog: "c", Schema: "s", Name: "t"}}, Column: config.Column{Name: "a", Type: typINT, Comment: "x", Nullable: n}}
-		assert.NotContains(t, ch.SQL(), "NOT NULL")
-	}
-}
-
-// CREATE TABLE with nullable: false is allowed: NOT NULL, then COMMENT.
-func TestDiff_createTable_notNullThenComment(t *testing.T) {
-	desired := makeTable("orders", "silver")
-	desired.Columns = []config.Column{{Name: "id", Type: typBIGINT, Nullable: boolPtr(false), Comment: "pk"}}
-	changes, diags := differ.Diff(desired, nil)
-	require.False(t, diags.HasError())
-	require.Len(t, changes, 1)
-	assert.Contains(t, changes[0].SQL(), "`id` BIGINT NOT NULL COMMENT 'pk'")
 }

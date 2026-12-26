@@ -14,17 +14,18 @@ LoadConfig -> ValidateLocal -> DiffSchema -> planner.Plan -> preflight.Run -> ex
   interface; at most 8 in parallel.
 - **Diff** (`internal/differ`): desired tables against live tables gives a list of `change.Change` values (create table,
   add column, set properties, ...). The differ does not know which backend runs them.
-- **Plan** (`internal/planner`): stable ordering of the changes.
+- **Plan** (`internal/planner`): stable ordering of the changes and the graph of their dependencies (a chain per
+  table, a barrier before the first destructive step that waits for every step before it; Plan puts drops last).
 - **Preflight** (`internal/preflight`): checks that can fail later, for example a column drop without column mapping.
-- **Execute** (`internal/executor`): runs `Change.SQL()` one by one through the backend, with progress, timing and
-  interruption handling. It returns a `Result` (total, applied, skipped, failed, aborted).
+- **Execute** (`internal/executor`): runs `Change.SQL()` through the backend with one worker in plan order, or in parallel with `apply_parallelism`, with progress, timing and
+  interruption handling. It returns a `Result` (total, applied, skipped, applied steps, failures, aborted).
 - **Output** (`internal/output`): plan text, JSON, progress.
 
 ## Packages
 
 | Package | Role |
 |---|---|
-| `cmd` | cobra commands, flags, the pipeline for `plan` and `apply`, selectors, signals |
+| `cmd` | cobra commands, flags, the pipeline for `plan` and `apply`, selectors, file lists (`--files-from`), signals |
 | `internal/config` | Loading, strict parsing, validation, name rules, resolving catalogs and targets |
 | `internal/change` | The `Change` interface and its implementations (one per kind of change) |
 | `internal/differ` | Desired against live, type normalization, rename handling |
